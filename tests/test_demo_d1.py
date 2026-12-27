@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 from backend import (
     agent_claude,
-    agent_scripted,
     config,
     database,
     detector,

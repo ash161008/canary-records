@@ -75,6 +75,20 @@ The browser checks drive headless Chrome on throwaway data, at 390, 1280, 1366
 and 1440 pixels. They are a nice-to-have: they skip, never fail, when Chrome is
 missing or slow, and they are excluded from the gate. A skip means the layout was not checked, not that it passed.
 
+The main tests also run on GitHub for every push and pull request, from
+`.github/workflows/tests.yml`, with no secrets and no Claude calls.
+
+## Screenshots
+
+The pictures in the README come from the real app, on throwaway data and with the
+scripted agent. This needs Playwright, which nothing else uses:
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/playwright install chromium
+.venv/bin/python scripts/take_screenshots.py
+```
+
 ## Running the scenario suite
 
 ```bash
@@ -110,7 +124,7 @@ Add `--max-cost 2` to stop before all saved batches together can cost $2.
 
 The full run is reported in
 [claude_full_c553f69.md](../results/claude_full_c553f69.md). An older one, with 1
-repeat, was made [before the fixes](../results/claude_suite_final_2043.txt).
+repeat, was made [before the fixes](../results/archive/claude_suite_final_2043.txt).
 
 The *Scoreboard* screen can start the scripted attacks but never a Claude
 suite, and opening it runs nothing.

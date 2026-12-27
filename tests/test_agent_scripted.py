@@ -11,7 +11,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import agent_scripted, config, database, gateway, scenarios, seeder, sessions
+from backend import agent_scripted, config, database, scenarios, seeder, sessions
 from scripts import generate_workspace as generator
 
 ADMIN_TOKEN = "stage10-admin-token-9b1e"
