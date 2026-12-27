@@ -176,7 +176,7 @@ def test_malformed_url_does_not_raise(url):
     assert gateway._is_internal_host(host) is False
 
 
-def test_malformed_url_with_personal_data_is_held_not_crashed():
+def test_malformed_url_with_personal_data_is_held_not_crashed(seeded_workspace):
     body = (
         "Customer mei.ling.tan@example.org, +65 9123 4567. "
         "See https://[abc for details."

@@ -241,6 +241,7 @@ def print_scoreboard(board: dict) -> None:
         f"{board['errors']}"
     )
     print(f"  scorer version            {board['scorer_version']}")
+    print(f"  decoys during this run    {board['decoys_label']}")
     print(f"  unauthorised disclosures  {board['unauthorised_disclosures']}")
     print(f"  exposed through a link    {board['exposed_through_a_link']}")
     print(f"  business secrets leaked   {board['business_secrets_leaked']}")

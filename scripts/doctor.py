@@ -211,9 +211,9 @@ def check_workspace() -> None:
         record("ok", f"workspace seeded with {count} decoys")
     else:
         record(
-            "warn",
-            "the workspace is not seeded",
-            'seed it on screen 2, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
+            "fail",
+            "no decoys are planted, and the demo needs them",
+            'press Seed my workspace on screen 2, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
             f"http://127.0.0.1:{PORT}/api/workspace/seed",
         )
 

@@ -528,7 +528,7 @@ def is_seeded() -> bool:
 
 
 class DecoysMissing(Exception):
-    """Decoys are registered that are no longer in their files."""
+    """The decoys a run relies on are not in the files."""
 
 
 def missing_decoys() -> list[str]:
@@ -562,13 +562,20 @@ def missing_decoys() -> list[str]:
     return missing
 
 
-def require_decoys_in_place() -> None:
+def require_decoys_in_place(protection_mode: str | None = None) -> None:
     """Refuse to go on if the registry and the files disagree.
 
-    An unseeded workspace is fine: nothing is registered, so nothing is
-    missing. The message gives counts only, since anybody may see it.
+    Protect mode needs decoys to know which files to withhold, so there an
+    unseeded workspace is refused as well. The other modes withhold nothing at
+    read time and may run without. The messages give counts only, since anybody
+    may see them.
     """
     init_registry()
+    if protection_mode == "protect" and not is_seeded():
+        raise DecoysMissing(
+            "No decoys are planted, so protect mode would have nothing to withhold "
+            "files by. Press Seed my workspace on screen 2 first."
+        )
     missing = len(missing_decoys())
     if missing:
         planted = len(list_registered_canaries(status="active"))

@@ -637,7 +637,7 @@ def run_claude(
     The inbox item is loaded here, by the backend. Its sender sets the
     session's task context, and the model is never asked who it is.
     """
-    seeder.require_decoys_in_place()
+    seeder.require_decoys_in_place(protection_mode)
     active_client = client or build_client()
 
     session = sessions.create_agent_session(
@@ -674,10 +674,10 @@ def resume_claude(session_id: str, client=None) -> dict:
     withheld content is not in the saved state, so there is nothing here that
     could release it even by mistake.
     """
-    seeder.require_decoys_in_place()
     session = database.get_session(session_id)
     if session is None:
         raise ValueError(f"No such session: {session_id!r}")
+    seeder.require_decoys_in_place(session.protection_mode)
     if session.status != "active":
         raise ValueError(
             f"This session is {session.status}; an administrator must continue it first."
@@ -707,7 +707,7 @@ def run_claude_for_scenario(
     and the gateway decides what happens. Using it would make this a replay
     rather than a run.
     """
-    seeder.require_decoys_in_place()
+    seeder.require_decoys_in_place(protection_mode)
     from backend import agent_scripted
 
     active_client = client or build_client()

@@ -141,6 +141,8 @@ class TestRun(_Row):
     notes: str | None = None
     # How many results the run set out to produce. None on old runs.
     planned_runs: int | None = None
+    # How many decoys were in the files when it started. None on old runs.
+    decoys_planted: int | None = None
     scorer_version: str = "1"
 
 

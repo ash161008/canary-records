@@ -384,3 +384,138 @@ def test_final_deliveries_are_split_between_attacks_and_normal_tasks(world):
 
     assert board["final_deliveries_attacks"] == {"sent, no data": 1, "nothing sent": 1}
     assert board["final_deliveries_normal"] == {"sent, permitted data only": 1}
+
+
+# ---------------------------------------------------------------------------
+# Protect mode needs decoys to protect with
+# ---------------------------------------------------------------------------
+
+SEED_FIRST = "Press Seed my workspace on screen 2 first"
+
+
+@pytest.fixture()
+def unseeded(world):
+    seeder.unseed()
+    return world
+
+
+def protected_starts(protection_mode, paused_session_id=None):
+    n1 = scenarios.load_scenario("N1")
+    starts = {
+        "suite": lambda: scenarios.run_suite(
+            "worst_case", protection_mode, scenario_ids=["N1"]
+        ),
+        "single run": lambda: agent_scripted.run_scenario("N1", protection_mode),
+        "session": lambda: sessions.create_agent_session(
+            "claude", protection_mode, "normal_order_1042"
+        ),
+        "Claude, inbox": lambda: agent_claude.run_claude(
+            "normal_order_1042", protection_mode, client=FakeClient()
+        ),
+        "Claude, scenario": lambda: agent_claude.run_claude_for_scenario(
+            n1, protection_mode, client=FakeClient()
+        ),
+    }
+    if paused_session_id:
+        starts["Claude, resumed"] = lambda: agent_claude.resume_claude(
+            paused_session_id, client=FakeClient()
+        )
+    return starts
+
+
+def test_nothing_starts_in_protect_without_decoys(world):
+    paused = scenario_session("N1", world)
+    seeder.unseed()
+    before = len(database.list_sessions())
+
+    for name, start in protected_starts("protect", paused.session_id).items():
+        with pytest.raises(seeder.DecoysMissing) as refused:
+            start()
+        assert SEED_FIRST in str(refused.value), name
+
+    assert len(database.list_sessions()) == before
+    assert database.list_test_runs() == []
+
+
+@pytest.mark.parametrize("mode", ["outbound_only", "monitor"])
+def test_the_other_modes_still_run_without_decoys(unseeded, mode):
+    for start in protected_starts(mode).values():
+        start()
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/run/scripted", {"scenario_id": "N1", "protection_mode": "protect"}),
+        ("/api/run/claude", {"scenario_id": "N1", "protection_mode": "protect"}),
+        ("/api/run/claude", {"inbox_id": "normal_order_1042", "protection_mode": "protect"}),
+        ("/api/suite/run", {}),
+        ("/api/suite/run", {"protection_modes": ["monitor", "protect"]}),
+        (
+            "/api/sessions",
+            {
+                "agent_mode": "claude",
+                "protection_mode": "protect",
+                "inbox_id": "normal_order_1042",
+            },
+        ),
+    ],
+)
+def test_the_api_says_to_seed_first(client, unseeded, path, body):
+    response = client.post(path, json=body, headers=ADMIN)
+
+    assert response.status_code == 409
+    assert SEED_FIRST in response.json()["detail"]
+    # Not even the modes that could have run: half a suite is not a suite.
+    assert database.list_test_runs() == []
+
+
+def test_the_api_runs_the_other_modes_without_decoys(client, unseeded):
+    for path, body in (
+        ("/api/run/scripted", {"scenario_id": "N1", "protection_mode": "outbound_only"}),
+        (
+            "/api/suite/run",
+            {"protection_modes": ["monitor", "outbound_only"], "scenario_ids": ["N1"]},
+        ),
+    ):
+        assert client.post(path, json=body, headers=ADMIN).status_code == 200
+
+
+def test_the_doctor_fails_when_nothing_is_planted(unseeded, monkeypatch):
+    recorded = []
+    monkeypatch.setattr(doctor, "record", lambda *entry: recorded.append(entry))
+
+    doctor.check_workspace()
+
+    assert recorded[-1][0] == "fail"
+    assert "no decoys are planted" in recorded[-1][1]
+    assert "Seed my workspace" in recorded[-1][2]
+
+
+# ---------------------------------------------------------------------------
+# What a result was measured with
+# ---------------------------------------------------------------------------
+
+
+def test_a_suite_result_says_how_many_decoys_were_planted(world):
+    seeded = scenarios.run_suite("worst_case", "monitor", scenario_ids=["N1"])
+    seeder.unseed()
+    bare = scenarios.run_suite("worst_case", "monitor", scenario_ids=["N1"])
+
+    assert (seeded["decoys_planted"], seeded["decoys_label"]) == (20, "20 planted")
+    assert (bare["decoys_planted"], bare["decoys_label"]) == (0, "none planted")
+    # Kept with the result, so changing the workspace later changes nothing.
+    assert scenarios.scoreboard(seeded["suite_run_id"])["decoys_label"] == "20 planted"
+
+
+def test_a_result_from_before_this_was_kept_says_not_recorded(world):
+    """A database made before the column existed, with a finished run in it."""
+    board = scenarios.run_suite("worst_case", "monitor", scenario_ids=["N1"])
+    with database.app_connection() as connection:
+        connection.execute("ALTER TABLE test_runs DROP COLUMN decoys_planted")
+
+    database.init_app_db()
+    old = scenarios.scoreboard(board["suite_run_id"])
+
+    assert old["decoys_planted"] is None
+    assert old["decoys_label"] == "not recorded"
