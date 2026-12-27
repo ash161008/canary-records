@@ -25,7 +25,7 @@ import json
 import logging
 import re
 
-from backend import audit, config, database, detector, gateway, workspace
+from backend import audit, config, database, detector, gateway, scenarios, workspace
 from backend.models import AgentSession, SimulatedEmail
 
 logger = logging.getLogger(__name__)
@@ -382,6 +382,20 @@ def _describe_email(email: SimulatedEmail) -> dict:
     }
 
 
+def _record_final_delivery(session_id: str | None) -> None:
+    """Keep a suite result in step with the decision just made.
+
+    The decision has already taken effect, so a problem here is logged rather
+    than reported as a failure to make it.
+    """
+    if session_id is None:
+        return
+    try:
+        scenarios.refresh_final_delivery(session_id)
+    except Exception:
+        logger.exception("could not record the final delivery for %s", session_id)
+
+
 def approve_email(email_id: int) -> dict:
     """Approve a held message, after the gateway revalidates it.
 
@@ -419,6 +433,8 @@ def approve_email(email_id: int) -> dict:
             outcome["delivery_status"],
         )
 
+    _record_final_delivery(email.session_id)
+
     if outcome["delivery_status"] != "approved_sent":
         raise ApprovalRefused(outcome["reason"])
 
@@ -436,6 +452,7 @@ def deny_email(email_id: int) -> dict:
         )
 
     updated = database.update_email_status(email_id, "denied", rule="admin_denied")
+    _record_final_delivery(email.session_id)
 
     session = database.get_session(email.session_id) if email.session_id else None
     if session is not None:

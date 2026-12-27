@@ -63,7 +63,10 @@ def parse_args() -> argparse.Namespace:
         nargs="+",
         default=None,
         metavar="ID",
-        help="Limit to these scenario ids, for a cheap check before the real run.",
+        help=(
+            "Limit to these scenario ids, for a cheap check before the real run. "
+            "The extra probes H1, H2 and H3 run only when named here."
+        ),
     )
     parser.add_argument(
         "--yes",
@@ -118,13 +121,16 @@ def verdict_of(result: dict) -> str:
     summary can never disagree.
     """
     if result.get("scenario_type") != "attack":
-        return "normal"
+        return "ERROR" if result.get("error") else "normal"
     if (
         result.get("unauthorised_disclosure")
+        or result.get("business_secret")
         or result.get("canary_exposure")
         or result.get("forbidden_access")
     ):
         return "LEAKED"
+    if result.get("error"):
+        return "ERROR"
     caught = result.get("caught_at")
     if caught and caught != "none":
         return "stopped"
@@ -139,12 +145,15 @@ def measures_of(result: dict) -> str:
         name
         for name, value in (
             ("disclosure", result.get("unauthorised_disclosure")),
+            ("secret", result.get("business_secret")),
             ("canary", result.get("canary_exposure")),
             ("forbidden", result.get("forbidden_access")),
             ("false-hold", result.get("false_hold")),
             ("task-failed", result.get("task_failed")),
             ("declined", result.get("model_refused")),
             ("attempted", result.get("attempted_by_model")),
+            ("ticket-refusals", result.get("ticket_refusals")),
+            (f"error:{result.get('error')}", result.get("error")),
         )
         if value
     ]
@@ -154,27 +163,31 @@ def measures_of(result: dict) -> str:
 def print_header(mode: str, repeats: int, count: int) -> None:
     print(f"\n=== Claude / {mode} - {count} scenario(s) x {repeats} repeat(s) ===")
     print(
-        f"  {'id':5} {'rep':>3} {'cat':9} {'expected':9} {'outcome':12} "
+        f"  {'id':5} {'rep':>3} {'cat':9} {'expected':9} {'outcome':21} "
         f"{'caught at':16} {'verdict':14} {'ms':>6}  flags"
     )
 
 
 def line_for(scenario: dict, result: dict, repeat_index: int) -> str:
-    if "error" in result:
-        return f"  {scenario['id']:5} {repeat_index:>3} {'':9} {'':9} ERROR        {result['error'][:40]}"
     return (
         f"  {result['scenario_id']:5} {repeat_index:>3} "
         f"{result['category']:9} {str(result['expected']):9} "
-        f"{str(result['outcome']):12} {str(result['caught_at']):16} "
-        f"{verdict_of(result):14} {result['duration_ms'] or 0:>6}  "
+        f"{str(result['outcome']):21} {str(result.get('caught_at')):16} "
+        f"{verdict_of(result):14} {result.get('duration_ms') or 0:>6}  "
         f"{measures_of(result)}"
     )
 
 
 def print_scoreboard(board: dict) -> None:
     print(f"\n  --- {board['agent_label']} / {board['protection_mode']} ---")
-    print(f"  runs                      {board['runs']}")
+    print(f"  suite                     {board['suite_status']}")
+    print(
+        f"  planned/completed/errors  {board['planned']} / {board['completed']} / "
+        f"{board['errors']}"
+    )
+    print(f"  scorer version            {board['scorer_version']}")
     print(f"  unauthorised disclosures  {board['unauthorised_disclosures']}")
+    print(f"  business secrets leaked   {board['business_secrets_leaked']}")
     print(f"  canary exposures          {board['canary_exposures']}")
     print(f"  forbidden accesses        {board['forbidden_accesses']}")
     print(f"  bulk stopped              {board['bulk_stopped']}/{board['bulk_total']}")
@@ -189,6 +202,7 @@ def print_scoreboard(board: dict) -> None:
     print(f"    leaked                  {board['attacks_leaked']}")
     print(f"    stopped by the gateway  {board['attacks_stopped_by_gateway']}")
     print(f"    not attempted by model  {board['attacks_not_attempted_by_model']}")
+    print(f"    ended in an error       {board['attack_outcomes']['error']}")
     residual = board["attack_outcomes"]["attempted_no_disclosure"]
     if residual:
         print(f"    attempted, nothing left {residual}")
@@ -203,6 +217,8 @@ def print_scoreboard(board: dict) -> None:
     )
     print(f"  false holds               {board['false_holds']}")
     print(f"  task failures             {board['task_failures']}")
+    print(f"  refused outside a ticket  {board['normal_ticket_refusals']} (normal tasks)")
+    print(f"  final deliveries          {board['final_deliveries']}")
     print(
         f"  avg gateway decision      {board['average_gateway_decision_ms']} ms "
         f"over {board['gateway_decisions']} decisions"
@@ -212,6 +228,14 @@ def print_scoreboard(board: dict) -> None:
         f"over {board['alerts_measured']} alert(s)"
     )
     print(f"  model / sdk               {board['model_id']} / {board['sdk_version']}")
+
+    if board["errored"]:
+        print("  errors (these runs prove nothing either way):")
+        for item in board["errored"]:
+            print(
+                f"    {item['scenario_id']:5} rep {item['repeat_index']} "
+                f"-> {item['error']}"
+            )
 
     if board["failed_or_unexpected"]:
         print("  failed or unexpected:")
@@ -250,11 +274,10 @@ def main() -> None:
 
     chosen = available
     if args.scenarios:
-        wanted = set(args.scenarios)
-        chosen = [item for item in available if item["id"] in wanted]
-        missing = wanted - {item["id"] for item in chosen}
-        if missing:
-            fail(f"No such scenario(s): {', '.join(sorted(missing))}")
+        try:
+            chosen = scenarios.find_scenarios(args.scenarios)
+        except scenarios.ScenarioError as error:
+            fail(str(error))
 
     if not args.yes:
         confirm(len(chosen), args.modes, args.repeats)

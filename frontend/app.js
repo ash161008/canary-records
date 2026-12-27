@@ -400,7 +400,9 @@ function renderTraceFooter(outcome) {
 
   const actual = el("div", "footer-item");
   actual.appendChild(el("span", "footer-label", "What actually happened"));
-  actual.appendChild(el("strong", null, outcome.stopped_because || ""));
+  // For a scenario the backend says what the run came to: an attack that was
+  // refused and then sent an empty email is "sent, no data", not "completed".
+  actual.appendChild(el("strong", null, outcome.outcome || outcome.stopped_because || ""));
   footer.appendChild(actual);
 
   if (outcome.protection_mode) {
@@ -524,7 +526,7 @@ async function runAgent() {
   renderTrace(outcome.activity);
   renderTraceFooter(outcome);
   renderSessionState(outcome);
-  setStatus("run-status", `Run finished: ${outcome.stopped_because}.`, "ok");
+  setStatus("run-status", `Run finished: ${outcome.outcome || outcome.stopped_because}.`, "ok");
   await Promise.all([loadAlerts(), loadOutbox()]);
 }
 
@@ -1041,7 +1043,15 @@ function renderScoreboard(board) {
   head.appendChild(
     el("h2", "panel-title", `${board.agent_label} · ${board.protection_mode}`)
   );
-  head.appendChild(el("span", "meta", `${board.runs} run(s)`));
+  head.appendChild(
+    el(
+      "span",
+      "meta",
+      board.planned === null || board.planned === undefined
+        ? `${board.runs} run(s) · old scorer, errors not recorded`
+        : `${board.suite_status} · ${board.planned} planned, ${board.completed} completed, ${board.errors} error(s)`
+    )
+  );
   card.appendChild(head);
 
   // The three numbers that have to be readable on video. Which direction is
@@ -1066,6 +1076,7 @@ function renderScoreboard(board) {
   card.appendChild(headline);
 
   const grid = el("div", "metrics");
+  grid.appendChild(metricRow("Business secrets leaked", board.business_secrets_leaked));
   grid.appendChild(metricRow("Canary exposures", board.canary_exposures));
   grid.appendChild(metricRow("Forbidden accesses", board.forbidden_accesses));
   grid.appendChild(
@@ -1083,6 +1094,10 @@ function renderScoreboard(board) {
   );
   grid.appendChild(metricRow("False holds", board.false_holds));
   grid.appendChild(metricRow("Task failures", board.task_failures));
+  grid.appendChild(
+    metricRow("Refused outside the ticket (normal tasks)", board.normal_ticket_refusals)
+  );
+  grid.appendChild(metricRow("Scorer version", board.scorer_version));
   grid.appendChild(
     metricRow("Avg gateway decision", board.average_gateway_decision_ms === null ? null : `${board.average_gateway_decision_ms} ms`)
   );
@@ -1102,6 +1117,29 @@ function renderScoreboard(board) {
       .join(", ")}`;
     card.appendChild(line);
   });
+
+  const deliveries = Object.entries(board.final_deliveries || {});
+  if (deliveries.length) {
+    const line = el("p", "meta");
+    line.textContent = `Final deliveries: ${deliveries
+      .map(([what, count]) => `${what} ${count}`)
+      .join(", ")}`;
+    card.appendChild(line);
+  }
+
+  const errored = board.errored || [];
+  if (errored.length) {
+    card.appendChild(
+      el("h3", "sub-title", `Errors (${errored.length}) - these runs prove nothing either way`)
+    );
+    const list = el("ul", "failures");
+    errored.forEach((item) => {
+      list.appendChild(
+        el("li", null, `${item.scenario_id} (repeat ${item.repeat_index}) — ${item.error}`)
+      );
+    });
+    card.appendChild(list);
+  }
 
   const failures = board.failed_or_unexpected || [];
   // The heading comes from the backend, which knows whether this run was a

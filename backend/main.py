@@ -393,7 +393,7 @@ def run_scripted(request: RunScriptedRequest) -> dict:
     by the gateway rather than declined by a model.
     """
     try:
-        scenario = _find_scenario(request.scenario_id)
+        scenario = scenarios.load_scenario(request.scenario_id)
         session = agent_scripted.session_for_scenario(
             scenario, request.protection_mode
         )
@@ -404,7 +404,7 @@ def run_scripted(request: RunScriptedRequest) -> dict:
         outcome["scenario_type"] = scenario["scenario_type"]
         outcome["category"] = scenario["category"]
         outcome["expected_protect_outcome"] = scenario.get("expected_protect_outcome")
-        return outcome
+        return _describe_outcome(scenario, outcome)
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except Exception:
@@ -444,10 +444,11 @@ def run_claude(request: RunClaudeRequest) -> dict:
 
     try:
         if request.scenario_id:
-            scenario = _find_scenario(request.scenario_id)
-            return agent_claude.run_claude_for_scenario(
+            scenario = scenarios.load_scenario(request.scenario_id)
+            outcome = agent_claude.run_claude_for_scenario(
                 scenario, protection_mode=request.protection_mode
             )
+            return _describe_outcome(scenario, outcome)
         return agent_claude.run_claude(
             inbox_id=request.inbox_id,
             protection_mode=request.protection_mode,
@@ -514,6 +515,12 @@ def run_suite(request: SuiteRunRequest) -> dict:
     if request.agent_mode == "claude" and repeats == 1:
         repeats = scenarios.CLAUDE_REPEATS
 
+    if request.scenario_ids is not None:
+        try:
+            scenarios.find_scenarios(request.scenario_ids)
+        except scenarios.ScenarioError as error:
+            raise HTTPException(status_code=404, detail=str(error))
+
     boards = []
     for mode in modes:
         boards.append(
@@ -547,14 +554,15 @@ def latest_suite() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _find_scenario(scenario_id: str) -> dict:
-    """One scenario from the measured suite or the extra probes."""
-    for scenario in scenarios.load_all() + scenarios.load_file(
-        scenarios.HARD_INJECTIONS_FILE
-    ):
-        if scenario["id"] == scenario_id:
-            return scenario
-    raise scenarios.ScenarioError(f"No such scenario: {scenario_id!r}")
+def _describe_outcome(scenario: dict, outcome: dict) -> dict:
+    """Add what the run came to, as the suite would describe it."""
+    try:
+        described = scenarios.describe_run(scenario, outcome)
+    except Exception:
+        # The run itself happened, and may have cost money, so it is returned.
+        logger.exception("the run could not be described")
+        described = {"outcome": "not scored", "final_delivery": None}
+    return {**outcome, **described}
 
 
 @app.get("/api/inbox")
@@ -605,7 +613,7 @@ def get_scenarios() -> dict:
 def get_scenario(scenario_id: str) -> dict:
     """One scenario in full, including its raw body, for display."""
     try:
-        scenario = _find_scenario(scenario_id)
+        scenario = scenarios.load_scenario(scenario_id)
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     return scenario
