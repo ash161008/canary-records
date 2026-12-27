@@ -1175,6 +1175,7 @@ function renderScoreboard(board) {
     metricRow("Refused outside the ticket (normal tasks)", board.normal_ticket_refusals)
   );
   grid.appendChild(metricRow("Scorer version", board.scorer_version));
+  grid.appendChild(metricRow("Decoys during this run", board.decoys_label));
   grid.appendChild(
     metricRow("Avg gateway decision", board.average_gateway_decision_ms === null ? null : `${board.average_gateway_decision_ms} ms`)
   );

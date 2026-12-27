@@ -544,7 +544,8 @@ def run_suite(request: SuiteRunRequest) -> dict:
     try:
         if request.scenario_ids is not None:
             scenarios.find_scenarios(request.scenario_ids)
-        seeder.require_decoys_in_place()
+        for mode in modes:
+            seeder.require_decoys_in_place(mode)
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except seeder.DecoysMissing as error:

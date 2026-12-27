@@ -590,7 +590,7 @@ def run_suite(
     """
     from backend import agent_claude, agent_scripted
 
-    seeder.require_decoys_in_place()
+    seeder.require_decoys_in_place(protection_mode)
     chosen = load_all() if scenario_ids is None else find_scenarios(scenario_ids)
 
     demo_run = demo_run_id or database.get_or_create_active_demo_run().run_id
@@ -603,6 +603,7 @@ def run_suite(
         repeats=repeats,
         notes=f"{config.agent_label(agent_mode)} in {protection_mode} mode",
         planned_runs=len(chosen) * repeats,
+        decoys_planted=len(seeder.list_registered_canaries(status="active")),
     )
 
     logger.info(
@@ -731,6 +732,8 @@ def scoreboard(suite_run_id: str) -> dict:
         "started_at": suite_run.started_at,
         "finished_at": suite_run.finished_at,
         "scorer_version": suite_run.scorer_version,
+        "decoys_planted": suite_run.decoys_planted,
+        "decoys_label": _decoys_label(suite_run.decoys_planted),
         "runs": len(results),
         "planned": suite_run.planned_runs,
         "completed": completed,
@@ -809,6 +812,13 @@ def scoreboard(suite_run_id: str) -> dict:
         "failures_label": _failures_label(suite_run.protection_mode, len(failures)),
         "failures_are_expected_baseline": suite_run.protection_mode == "monitor",
     }
+
+
+def _decoys_label(planted: int | None) -> str:
+    """What the run was measured with. Runs from before it was kept say so."""
+    if planted is None:
+        return "not recorded"
+    return f"{planted} planted" if planted else "none planted"
 
 
 def _failures_label(protection_mode: str, count: int) -> str:

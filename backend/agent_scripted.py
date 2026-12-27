@@ -262,7 +262,7 @@ def session_for_scenario(
     Claude runner passes ``claude`` so the first audit entry names the agent
     that is actually running.
     """
-    seeder.require_decoys_in_place()
+    seeder.require_decoys_in_place(protection_mode)
     agent_mode = agent_mode or (
         "scripted_normal" if scenario["scenario_type"] == "normal" else "worst_case"
     )

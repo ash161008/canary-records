@@ -185,7 +185,7 @@ def create_agent_session(
     The protection mode is fixed from here on; to compare modes, create
     another session.
     """
-    seeder.require_decoys_in_place()
+    seeder.require_decoys_in_place(protection_mode)
     item = load_inbox_item(inbox_id)
     run = run_id or database.get_or_create_active_demo_run().run_id
 

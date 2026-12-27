@@ -129,6 +129,11 @@ again without their decoys, while the registry still lists them. If that
 happens, nothing starts (409 from the API) and the doctor fails until you press
 *Remove decoys* and then *Seed my workspace* on screen 2.
 
+`protect` also refuses to start when no decoys are planted at all, because it
+would have nothing to withhold files by. `outbound_only` and `monitor` can run
+without them, so every suite result records how many decoys were planted.
+Results from before this was kept say "not recorded".
+
 ## Before you demonstrate
 
 ```bash
@@ -770,7 +775,9 @@ with the customer and staff records.
 
 It reads through HTML tags, `[at]` and `[dot]`, and one layer of hex or base64.
 **Known gaps in the scorer:** double encoding, reversed text, and phone numbers
-split by words ("9134, then 3524") are not found. Nor is a name on its own, a
+split by words ("9134, then 3524") are not found. Nor is another customer's name
+given with details of their order but no order number ("Mei Ling Tan's drill has
+shipped"). Nor is a name on its own, a
 salary given only by first name or job title, an address paraphrased beyond
 common abbreviations, or an encoded value shorter than eight digits.
 

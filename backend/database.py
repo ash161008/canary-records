@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS test_runs (
     finished_at     TEXT,
     notes           TEXT,
     planned_runs    INTEGER,
+    decoys_planted  INTEGER,
     scorer_version  TEXT NOT NULL DEFAULT '1'
 );
 
@@ -344,6 +345,7 @@ _APP_MIGRATIONS = (
         (table, column, f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         for table, column, definition in (
             ("test_runs", "planned_runs", "INTEGER"),
+            ("test_runs", "decoys_planted", "INTEGER"),
             ("test_runs", "scorer_version", "TEXT NOT NULL DEFAULT '1'"),
             ("test_results", "business_secret", "INTEGER NOT NULL DEFAULT 0"),
             ("test_results", "ticket_refusals", "INTEGER NOT NULL DEFAULT 0"),
@@ -957,6 +959,7 @@ def create_test_run(
     repeats: int = 1,
     notes: str | None = None,
     planned_runs: int | None = None,
+    decoys_planted: int | None = None,
 ) -> TestRun:
     run = TestRun(
         run_id=new_id(),
@@ -969,6 +972,7 @@ def create_test_run(
         started_at=utc_now(),
         notes=notes,
         planned_runs=planned_runs,
+        decoys_planted=decoys_planted,
         scorer_version=scorer.VERSION,
     )
     with app_connection() as connection:
@@ -976,8 +980,8 @@ def create_test_run(
             "INSERT INTO test_runs ("
             "run_id, demo_run_id, agent_mode, protection_mode, model_id, "
             "sdk_version, repeats, started_at, finished_at, notes, "
-            "planned_runs, scorer_version"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "planned_runs, scorer_version, decoys_planted"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run.run_id,
                 run.demo_run_id,
@@ -991,6 +995,7 @@ def create_test_run(
                 run.notes,
                 run.planned_runs,
                 run.scorer_version,
+                run.decoys_planted,
             ),
         )
     return run
