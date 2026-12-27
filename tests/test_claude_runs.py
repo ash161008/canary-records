@@ -304,6 +304,46 @@ def test_replies_refusals_and_cost_are_kept(start, tmp_path):
     assert "claude-test" in summary
 
 
+def test_the_price_depends_on_the_length_of_each_prompt():
+    model = "claude-haiku-5-5"
+
+    def cost(tokens_in, tokens_out):
+        return run_claude_suite.cost_of(
+            model, {"input_tokens": tokens_in, "output_tokens": tokens_out}
+        )
+
+    assert cost(100_000, 10_000) == pytest.approx(0.010 + 0.005)
+    assert cost(200_000, 10_000) == pytest.approx(0.100 + 0.025)
+
+
+def test_a_batch_stops_before_the_money_runs_out(start, tmp_path, monkeypatch, capsys):
+    """Every batch counts, and a run that might pass the limit is not begun."""
+    monkeypatch.setattr(config, "CLAUDE_MODEL", "claude-haiku-5-5")
+    dear = [answer() for _ in range(20)]
+    for one in dear:
+        one.usage = SimpleNamespace(input_tokens=100_000, output_tokens=180_000)  # $0.10
+    start(Script(dear[0]), "--batch", "one", "--scenarios", "N1", "--modes", "protect")
+
+    client = Script(*dear[1:])
+    with pytest.raises(SystemExit):
+        start(client, "--batch", "two", *SMALL, "--max-cost", "0.45")
+
+    assert client.calls == 3
+    assert len(events(tmp_path, "two", "finished")) == 3
+    assert "0.45" in capsys.readouterr().out
+    assert not seeder.is_seeded()
+
+    start(client, "--batch", "two", *SMALL, "--max-cost", "5")
+    assert len(events(tmp_path, "two", "finished")) == 8
+
+
+def test_a_limit_needs_a_known_price(start):
+    client = Script()
+    with pytest.raises(SystemExit):
+        start(client, *SMALL, "--max-cost", "1")
+    assert client.calls == 0
+
+
 def test_the_records_can_not_be_committed():
     ignored = (config.BASE_DIR / ".gitignore").read_text().split()
 
