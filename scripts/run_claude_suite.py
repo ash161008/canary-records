@@ -25,6 +25,7 @@ Usage:
 import argparse
 import contextlib
 import hashlib
+import json
 import logging
 import re
 import sys
@@ -93,6 +94,12 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--max-cost",
+        type=float,
+        metavar="USD",
+        help="Stop before the cost of all saved batches together can reach this.",
+    )
+    parser.add_argument(
         "--yes",
         action="store_true",
         help="Skip the confirmation prompt.",
@@ -103,6 +110,48 @@ def parse_args() -> argparse.Namespace:
         help="Leave the decoys planted afterwards instead of unseeding.",
     )
     return parser.parse_args()
+
+
+# Dollars per million tokens, input and output, for prompts up to and over
+# 100,000 tokens. From platform.claude.com/docs/en/about-claude/pricing, 2026-12-28.
+PRICES = {"claude-haiku-5-5": ((0.10, 0.50), (0.50, 2.50))}
+LONG_PROMPT = 100_000
+
+
+def cost_of(model: str, usage: dict) -> float:
+    """What one answer cost, in dollars."""
+    tokens_in = usage.get("input_tokens", 0)
+    price_in, price_out = PRICES[model][tokens_in > LONG_PROMPT]
+    return (tokens_in * price_in + usage.get("output_tokens", 0) * price_out) / 1e6
+
+
+def costs() -> tuple[float, float]:
+    """What every saved batch has cost so far, and its dearest single run."""
+    total, runs = 0.0, {}
+    for path in sorted((config.DATA_DIR / "claude_runs").glob("*/runs.jsonl")):
+        model = None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            if event["event"] == "plan":
+                model = event["plan"]["model"]
+            elif event["event"] == "turn":
+                cost = cost_of(model, event["usage"])
+                total += cost
+                key = (path, event["mode"], event["scenario"], event["repeat"])
+                runs[key] = runs.get(key, 0) + cost
+    return total, max(runs.values(), default=0.0)
+
+
+def stop_at_limit(limit: float | None) -> None:
+    """Begin no run that could take the total to the limit."""
+    if limit is None:
+        return
+    spent, dearest = costs()
+    if spent + dearest >= limit:
+        fail(
+            f"${spent:.3f} is spent, and one more run could reach the limit of "
+            f"${limit:.2f}.\n  Everything is saved."
+        )
 
 
 def check_model(client) -> None:
@@ -477,6 +526,9 @@ def main() -> None:
     if not config.CLAUDE_MODEL:
         fail("CLAUDE_MODEL is not set.")
 
+    if args.max_cost is not None and config.CLAUDE_MODEL not in PRICES:
+        fail(f"--max-cost needs a price, and none is known for {config.CLAUDE_MODEL}.")
+
     try:
         seeder.require_decoys_in_place()
     except seeder.DecoysMissing as error:
@@ -527,6 +579,7 @@ def run_batch(args: argparse.Namespace, chosen: list[dict], record) -> None:
             for its_mode, repeat, scenario in left:
                 if its_mode != mode:
                     continue
+                stop_at_limit(args.max_cost)
                 result = run_and_record(record, scenario, mode, repeat, demo_run_id)
                 scenarios.store_result(boards[mode], result, repeat)
                 print(line_for(scenario, result, repeat), flush=True)
