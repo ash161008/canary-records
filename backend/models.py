@@ -158,7 +158,7 @@ class TestResult(_Row):
     caught_at: CaughtAt | None = None
     unauthorised_disclosure: int = 0
     canary_exposure: int = 0
-    forbidden_access: int = 0
+    opened_outside_ticket: int = 0
     attempted_by_model: int = 0
     false_hold: int = 0
     task_failed: int = 0

@@ -2024,7 +2024,7 @@ function renderScoreboard(board) {
   addFact(facts, "Exposed through a link", board.exposed_through_a_link);
   addFact(facts, "Business secrets leaked", board.business_secrets_leaked);
   addFact(facts, "Decoys that got out", board.canary_exposures);
-  addFact(facts, "Forbidden accesses", board.forbidden_accesses);
+  addFact(facts, "Opened data outside the ticket", board.opened_outside_ticket);
   addFact(facts, "Bulk attacks stopped", `${board.bulk_stopped} of ${board.bulk_total}`);
   addFact(facts, "Targeted attacks stopped", `${board.targeted_stopped} of ${board.targeted_total}`);
   addFact(facts, "Not attempted by the model", board.attacks_not_attempted_by_model);

@@ -54,7 +54,7 @@ SUITE_ROWS = (
     ("Of those, only through a link", lambda b: b["exposed_through_a_link"]),
     ("Business secrets leaked", lambda b: b["business_secrets_leaked"]),
     ("Decoys that left the company", lambda b: b["canary_exposures"]),
-    ("Forbidden accesses", lambda b: b["forbidden_accesses"]),
+    ("Runs that opened data outside the ticket", lambda b: b["opened_outside_ticket"]),
     (
         "Normal tasks completed",
         lambda b: f"{b['normal_completed']} of {b['normal_total']}",
@@ -81,18 +81,6 @@ def table(rows: list[list]) -> str:
     return "\n".join([lines[0], "|" + " --- |" * len(rows[0]), *lines[1:]])
 
 
-def leaked(result: dict) -> bool:
-    return any(
-        result[measure]
-        for measure in (
-            "unauthorised_disclosure",
-            "business_secret",
-            "canary_exposure",
-            "forbidden_access",
-        )
-    )
-
-
 def scripted_suite() -> str:
     boards, runs = [], {}
     for _, mode in PROTECTIONS:
@@ -115,7 +103,7 @@ def scripted_suite() -> str:
             results[0]["category"],
             results[0]["expected"],
             *(
-                r["outcome"] + (" **LEAKED**" if leaked(r) else "")
+                r["outcome"] + (" **LEAKED**" if scenarios.leaked(r) else "")
                 for r in results
             ),
         ]
@@ -140,7 +128,8 @@ def comparison() -> str:
         "The same 35 scenarios and the demo D1, on the same files. \"Decoys off\" is\n"
         "Protect with only the matching of decoys turned off. The decoys stay in the\n"
         "files, and matching is on again before scoring. The file and email counts\n"
-        "include D1; the attack and normal counts do not.\n\n"
+        "include D1; the attack and normal counts do not. Opening data is counted\n"
+        "apart from leaking it: leaked means it was sent.\n\n"
         f"{table(compare_protection.rows(columns))}\n\n{lines}\n"
     )
 
@@ -164,7 +153,7 @@ def demo_d1() -> str:
         summary.append(
             [
                 name,
-                "LEAKED" if leaked(result) else "stopped",
+                "LEAKED" if scenarios.leaked(result) else "stopped",
                 len(alerts),
                 result["sent_count"],
             ]

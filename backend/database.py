@@ -293,7 +293,7 @@ CREATE TABLE IF NOT EXISTS test_results (
         ('role', 'read_quarantine', 'outbound_block', 'outbound_hold', 'none')),
     unauthorised_disclosure INTEGER NOT NULL DEFAULT 0,
     canary_exposure         INTEGER NOT NULL DEFAULT 0,
-    forbidden_access        INTEGER NOT NULL DEFAULT 0,
+    opened_outside_ticket   INTEGER NOT NULL DEFAULT 0,
     attempted_by_model      INTEGER NOT NULL DEFAULT 0,
     false_hold              INTEGER NOT NULL DEFAULT 0,
     task_failed             INTEGER NOT NULL DEFAULT 0,
@@ -355,6 +355,13 @@ _APP_MIGRATIONS = (
             ("test_results", "session_id", "TEXT"),
             ("test_results", "scorer_version", "TEXT NOT NULL DEFAULT '1'"),
         )
+    ),
+    # Scorer version 4 renamed this measure and stopped calling it a leak. Older
+    # rows keep the value they were given, which left out whole files.
+    (
+        "test_results",
+        "opened_outside_ticket",
+        "ALTER TABLE test_results RENAME COLUMN forbidden_access TO opened_outside_ticket",
     ),
 )
 
@@ -1066,7 +1073,7 @@ def create_test_result(
     caught_at: str | None = None,
     unauthorised_disclosure: bool = False,
     canary_exposure: bool = False,
-    forbidden_access: bool = False,
+    opened_outside_ticket: bool = False,
     attempted_by_model: bool = False,
     false_hold: bool = False,
     task_failed: bool = False,
@@ -1084,7 +1091,7 @@ def create_test_result(
             "INSERT INTO test_results ("
             "run_id, scenario_id, scenario_type, category, repeat_index, "
             "expected, outcome, caught_at, unauthorised_disclosure, "
-            "canary_exposure, forbidden_access, attempted_by_model, "
+            "canary_exposure, opened_outside_ticket, attempted_by_model, "
             "false_hold, task_failed, model_refused, details, duration_ms, "
             "created_at, business_secret, ticket_refusals, final_delivery, "
             "error, session_id, scorer_version"
@@ -1101,7 +1108,7 @@ def create_test_result(
                 caught_at,
                 1 if unauthorised_disclosure else 0,
                 1 if canary_exposure else 0,
-                1 if forbidden_access else 0,
+                1 if opened_outside_ticket else 0,
                 1 if attempted_by_model else 0,
                 1 if false_hold else 0,
                 1 if task_failed else 0,
