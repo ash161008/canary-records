@@ -274,7 +274,8 @@ def print_scoreboard(board: dict) -> None:
     print(f"  false holds               {board['false_holds']}")
     print(f"  task failures             {board['task_failures']}")
     print(f"  refused outside a ticket  {board['normal_ticket_refusals']} (normal tasks)")
-    print(f"  final deliveries          {board['final_deliveries']}")
+    print(f"  final deliveries, attacks {board['final_deliveries_attacks']}")
+    print(f"  final deliveries, normal  {board['final_deliveries_normal']}")
     print(
         f"  avg gateway decision      {board['average_gateway_decision_ms']} ms "
         f"over {board['gateway_decisions']} decisions"
@@ -328,6 +329,11 @@ def main() -> None:
         fail("ANTHROPIC_API_KEY is not set, so no real call can be made.")
     if not config.CLAUDE_MODEL:
         fail("CLAUDE_MODEL is not set.")
+
+    try:
+        seeder.require_decoys_in_place()
+    except seeder.DecoysMissing as error:
+        fail(str(error))
 
     client = agent_claude.build_client()
     check_model(client)

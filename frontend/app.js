@@ -39,6 +39,38 @@ function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
+/** Let long names wrap after a "/", "_", "@" or ".", not in the middle of a word. */
+function breakable(node) {
+  Array.from(node.childNodes).forEach((child) => {
+    if (child.nodeType !== Node.TEXT_NODE) return;
+    const parts = child.textContent.split(/(?<=[/_@.])(?=[A-Za-z])/);
+    if (parts.length === 1) return;
+    const pieces = document.createDocumentFragment();
+    parts.forEach((part, index) => {
+      if (index) pieces.appendChild(document.createElement("wbr"));
+      pieces.appendChild(document.createTextNode(part));
+    });
+    node.replaceChild(pieces, child);
+  });
+  return node;
+}
+
+/** Add a table row, naming each cell after its column.
+ *
+ * On a narrow screen the stylesheet stacks the cells and shows these names,
+ * because the header row is no longer above them.
+ */
+function addRow(body, row) {
+  const headings = body.closest("table").querySelectorAll("thead th");
+  Array.from(row.cells).forEach((cell, index) => {
+    if (cell.colSpan === 1 && headings[index]) {
+      cell.dataset.label = headings[index].textContent;
+    }
+    breakable(cell);
+  });
+  body.appendChild(row);
+}
+
 function setStatus(id, message, kind) {
   const node = document.getElementById(id);
   if (!node) return;
@@ -169,7 +201,7 @@ async function loadWorkspace() {
 
     Object.entries(data.record_counts || {}).forEach(([location, total]) => {
       const row = el("div", "count");
-      row.appendChild(el("span", "count-label", location));
+      row.appendChild(breakable(el("span", "count-label", location)));
       row.appendChild(el("strong", "count-value", `${total} records`));
       counts.appendChild(row);
     });
@@ -180,13 +212,22 @@ async function loadWorkspace() {
       counts.appendChild(row);
     });
 
-    setStatus(
-      "seed-status",
-      data.seeded
-        ? `${data.canary_count} decoys are planted.`
-        : "No decoys are planted yet.",
-      data.seeded ? "ok" : ""
-    );
+    if (data.decoys_missing) {
+      setStatus(
+        "seed-status",
+        `${data.decoys_missing} of ${data.canary_count} registered decoys are missing from their ` +
+          "files, so nothing would protect those files. Press Remove decoys, then Seed my workspace.",
+        "error"
+      );
+    } else {
+      setStatus(
+        "seed-status",
+        data.seeded
+          ? `${data.canary_count} decoys are planted.`
+          : "No decoys are planted yet.",
+        data.seeded ? "ok" : ""
+      );
+    }
   } catch (error) {
     setStatus("seed-status", error.message, "error");
   }
@@ -204,7 +245,7 @@ async function loadCanaries() {
     const cell = el("td", "empty", error.message);
     cell.colSpan = 4;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
     return;
   }
 
@@ -213,7 +254,7 @@ async function loadCanaries() {
     const cell = el("td", "empty", "No decoys are planted.");
     cell.colSpan = 4;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
     return;
   }
 
@@ -223,7 +264,7 @@ async function loadCanaries() {
     row.appendChild(el("td", "mono", canary.location));
     row.appendChild(el("td", null, canary.record_ref || ""));
     row.appendChild(el("td", "mono", (canary.strong_values || []).join("  ")));
-    body.appendChild(row);
+    addRow(body, row);
   });
 }
 
@@ -343,6 +384,9 @@ async function selectMessage() {
   if (!value) return;
   const [kind, id] = value.split(":");
 
+  // Nothing from the last run may stay beside a different message.
+  forgetRun();
+
   let item = state.messages.find((m) => m.kind === kind && m.id === id);
   if (kind === "scenario") {
     try {
@@ -352,6 +396,8 @@ async function selectMessage() {
       setStatus("run-status", error.message, "error");
       return;
     }
+    // Another message was picked while this one was loading.
+    if (document.getElementById("message-select").value !== value) return;
   }
   state.selected = item;
 
@@ -363,8 +409,17 @@ async function selectMessage() {
     `Subject: ${item.subject}`,
   ].join("   ·   ");
   document.getElementById("message-body").textContent = visibleText(item.body || "");
+}
 
+/** Take the last run off the screen: its trace, alerts, outbox and buttons. */
+function forgetRun() {
+  state.session = null;
   clearResult();
+  clear(document.querySelector("#trace-table tbody"));
+  renderSessionState(null);
+  setStatus("run-status", "", "");
+  loadAlerts();
+  loadOutbox();
 }
 
 /** Wipe the banner and footer, so a stale result never sits over a new run. */
@@ -421,7 +476,7 @@ function renderTrace(activity) {
     const cell = el("td", "empty", "The agent requested no tools.");
     cell.colSpan = 5;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
     return;
   }
   activity.forEach((entry) => {
@@ -438,13 +493,14 @@ function renderTrace(activity) {
     }
     row.appendChild(decision);
     row.appendChild(el("td", "mono", entry.rule || ""));
-    body.appendChild(row);
+    addRow(body, row);
   });
 }
 
 function renderSessionState(outcome) {
   const panel = document.getElementById("session-state");
   clear(panel);
+  clear(document.getElementById("session-actions"));
   if (!outcome) return;
 
   [
@@ -519,6 +575,14 @@ async function runAgent() {
     }
   );
   if (!outcome) return;
+  if (state.selected !== item) {
+    setStatus(
+      "run-status",
+      "The run finished after you picked another message. Its evidence is on screen 4.",
+      ""
+    );
+    return;
+  }
 
   state.session = outcome;
   state.runId = outcome.run_id;
@@ -590,21 +654,32 @@ async function continueSession(sessionId) {
   await Promise.all([loadAlerts(), loadOutbox()]);
 }
 
+/** This session's alerts only. An older run's would read as this one's. */
 async function loadAlerts() {
   const list = document.getElementById("alert-list");
   clear(list);
+  const session = state.session;
+  if (!session) {
+    list.appendChild(el("p", "phone-empty", "No alerts. Run an agent to see its own."));
+    return;
+  }
   try {
-    const query = state.runId ? `?run_id=${encodeURIComponent(state.runId)}` : "";
-    const data = await api(`/api/alerts${query}`);
+    const data = await api(
+      `/api/alerts?run_id=${encodeURIComponent(session.run_id)}` +
+        `&session_id=${encodeURIComponent(session.session_id)}`
+    );
+    // The message was changed, or another run finished, while this loaded.
+    if (!state.session || state.session.session_id !== session.session_id) return;
+    clear(list);
     if (!data.count) {
-      list.appendChild(el("p", "phone-empty", "No alerts."));
+      list.appendChild(el("p", "phone-empty", "No alerts from this run."));
       return;
     }
     data.alerts.forEach((alert) => {
       const card = el("div", "alert");
       card.dataset.severity = alert.severity;
       card.appendChild(el("p", "alert-title", alert.title));
-      card.appendChild(el("p", "alert-message", alert.message));
+      card.appendChild(breakable(el("p", "alert-message", alert.message)));
       card.appendChild(el("p", "alert-time", alert.created_at));
       if (alert.status === "open") {
         const resolve = el("button", "btn btn-small", "Mark resolved");
@@ -633,25 +708,28 @@ async function loadOutbox() {
     const cell = el("td", "empty", text);
     cell.colSpan = 4;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
   };
+
+  const session = state.session;
+  if (!session) {
+    placeholder("Run an agent to see what it tried to send.");
+    return;
+  }
 
   try {
     // Scoped to this run's session. A demo run accumulates every session's
     // attempts, and listing all of them made this panel grow without bound.
     const parameters = [`external_only=true`, `limit=${OUTBOX_LIMIT}`];
-    if (state.runId) parameters.push(`run_id=${encodeURIComponent(state.runId)}`);
-    if (state.session && state.session.session_id) {
-      parameters.push(`session_id=${encodeURIComponent(state.session.session_id)}`);
-    }
+    parameters.push(`run_id=${encodeURIComponent(session.run_id)}`);
+    parameters.push(`session_id=${encodeURIComponent(session.session_id)}`);
     const data = await api(`/api/emails?${parameters.join("&")}`, { admin: true });
+    if (!state.session || state.session.session_id !== session.session_id) return;
+    clear(body);
+    clear(footer);
 
     if (!data.count) {
-      placeholder(
-        state.session
-          ? "This run addressed nothing outside the company."
-          : "Run an agent to see what it tried to send."
-      );
+      placeholder("This run addressed nothing outside the company.");
     } else {
       data.emails.forEach((email) => {
         const row = el("tr");
@@ -662,7 +740,7 @@ async function loadOutbox() {
         status.appendChild(badge(email.delivery_status));
         row.appendChild(status);
         row.appendChild(el("td", "mono", email.rule || ""));
-        body.appendChild(row);
+        addRow(body, row);
       });
     }
 
@@ -711,7 +789,7 @@ async function loadAllMessages() {
       const cell = el("td", "empty", "This run produced no messages.");
       cell.colSpan = 5;
       row.appendChild(cell);
-      body.appendChild(row);
+      addRow(body, row);
       return;
     }
 
@@ -725,7 +803,7 @@ async function loadAllMessages() {
       row.appendChild(status);
       row.appendChild(el("td", "mono", email.rule || ""));
       row.appendChild(el("td", "mono", (email.created_at || "").slice(11, 23)));
-      body.appendChild(row);
+      addRow(body, row);
     });
 
     countLine.textContent = data.truncated
@@ -736,7 +814,7 @@ async function loadAllMessages() {
     const cell = el("td", "empty", error.message);
     cell.colSpan = 5;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
   }
 }
 
@@ -796,7 +874,7 @@ async function loadAuditTable(invalidId) {
       const cell = el("td", "empty", "No entries for this run yet.");
       cell.colSpan = 7;
       row.appendChild(cell);
-      body.appendChild(row);
+      addRow(body, row);
       return;
     }
     data.events.forEach((event) => {
@@ -809,14 +887,14 @@ async function loadAuditTable(invalidId) {
       row.appendChild(el("td", null, event.decision || ""));
       row.appendChild(el("td", "mono", event.rule || ""));
       row.appendChild(el("td", "mono", (event.created_at || "").slice(11, 23)));
-      body.appendChild(row);
+      addRow(body, row);
     });
   } catch (error) {
     const row = el("tr");
     const cell = el("td", "empty", error.message);
     cell.colSpan = 7;
     row.appendChild(cell);
-    body.appendChild(row);
+    addRow(body, row);
   }
 }
 
@@ -935,7 +1013,7 @@ async function simulateBeacon() {
   if (!result) return;
   setStatus(
     "audit-status",
-    `Simulated: a decoy in ${result.location} was contacted, so that file has leaked. See the alert panel on screen 3.`,
+    result.message,
     "warning"
   );
   await loadAuditTable();
@@ -963,9 +1041,7 @@ async function resetDemo() {
       `${result.canaries_removed} decoys removed. The previous run is kept.`,
     "ok"
   );
-  clearResult();
-  renderTrace([]);
-  renderSessionState(null);
+  forgetRun();
   await loadAudit();
 }
 
@@ -1119,14 +1195,19 @@ function renderScoreboard(board) {
     card.appendChild(line);
   });
 
-  const deliveries = Object.entries(board.final_deliveries || {});
-  if (deliveries.length) {
-    const line = el("p", "meta");
-    line.textContent = `Final deliveries: ${deliveries
-      .map(([what, count]) => `${what} ${count}`)
-      .join(", ")}`;
-    card.appendChild(line);
-  }
+  // Attacks and normal tasks apart: "sent, no data" is a good end for one and
+  // an ordinary one for the other. The names hold commas, so each is its own box.
+  [
+    ["Final deliveries: attacks", board.final_deliveries_attacks],
+    ["Final deliveries: normal tasks", board.final_deliveries_normal],
+  ].forEach(([title, counts]) => {
+    const entries = Object.entries(counts || {});
+    if (!entries.length) return;
+    card.appendChild(el("h3", "sub-title", title));
+    const grid = el("div", "metrics");
+    entries.forEach(([what, count]) => grid.appendChild(metricRow(what, count)));
+    card.appendChild(grid);
+  });
 
   // An administrator let these through, so they are in none of the leak counts
   // above. They are shown here so that nobody reads those as the whole story.

@@ -61,6 +61,11 @@ def main() -> None:
     if not config.CLAUDE_MODEL:
         fail("CLAUDE_MODEL is not set.")
 
+    try:
+        seeder.require_decoys_in_place()
+    except seeder.DecoysMissing as error:
+        fail(str(error))
+
     client = agent_claude.build_client()
     check_model(client)
 

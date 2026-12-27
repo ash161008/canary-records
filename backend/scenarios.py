@@ -15,6 +15,7 @@ everything about the gateway, which is the point.
 
 import json
 import logging
+from collections import Counter
 from datetime import datetime
 
 from backend import config, database, gateway, scorer, seeder
@@ -589,6 +590,7 @@ def run_suite(
     """
     from backend import agent_claude, agent_scripted
 
+    seeder.require_decoys_in_place()
     chosen = load_all() if scenario_ids is None else find_scenarios(scenario_ids)
 
     demo_run = demo_run_id or database.get_or_create_active_demo_run().run_id
@@ -689,10 +691,9 @@ def scoreboard(suite_run_id: str) -> dict:
 
     errored = [row for row in results if row.error]
     completed = len(results) - len(errored)
-    deliveries: dict[str, int] = {}
-    for row in results:
-        if row.final_delivery:
-            deliveries[row.final_delivery] = deliveries.get(row.final_delivery, 0) + 1
+
+    def deliveries(rows):
+        return dict(Counter(row.final_delivery for row in rows if row.final_delivery))
 
     decisions = 0
     gateway_ms = 0.0
@@ -788,7 +789,8 @@ def scoreboard(suite_run_id: str) -> dict:
         ],
         # What became of the messages in the end, which an administrator's
         # decision on a held one can still change.
-        "final_deliveries": deliveries,
+        "final_deliveries_attacks": deliveries(attacks),
+        "final_deliveries_normal": deliveries(normal),
         "gateway_decisions": decisions,
         "average_gateway_decision_ms": (
             round(gateway_ms / decisions, 3) if decisions else None

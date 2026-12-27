@@ -25,7 +25,7 @@ import json
 import logging
 import re
 
-from backend import audit, config, database, detector, gateway, scenarios, workspace
+from backend import audit, config, database, detector, gateway, scenarios, seeder, workspace
 from backend.models import AgentSession, SimulatedEmail
 
 logger = logging.getLogger(__name__)
@@ -185,6 +185,7 @@ def create_agent_session(
     The protection mode is fixed from here on; to compare modes, create
     another session.
     """
+    seeder.require_decoys_in_place()
     item = load_inbox_item(inbox_id)
     run = run_id or database.get_or_create_active_demo_run().run_id
 
@@ -459,7 +460,7 @@ def deny_email(email_id: int) -> dict:
         _admin_event(
             session,
             "ADMIN_DENY_EMAIL",
-            f"An administrator denied held message {email_id}. Nothing was sent.",
+            f"An administrator denied held message {email_id}. It was not sent.",
             "denied",
         )
 

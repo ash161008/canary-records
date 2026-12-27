@@ -124,6 +124,11 @@ cp .env.example .env                              # then fill in the values
 .venv/bin/python scripts/generate_workspace.py    # writes the synthetic data
 ```
 
+Do not run `generate_workspace.py` on a seeded workspace: it writes the files
+again without their decoys, while the registry still lists them. If that
+happens, nothing starts (409 from the API) and the doctor fails until you press
+*Remove decoys* and then *Seed my workspace* on screen 2.
+
 ## Before you demonstrate
 
 ```bash
@@ -133,7 +138,7 @@ cp .env.example .env                              # then fill in the values
 Checks the Python version, the pinned dependencies, the environment
 variables, whether port 8000 is free or already serving, that `/api/health`,
 `/static/app.js` and `/favicon.ico` return 200, whether the workspace is
-seeded, and whether the audit chain is intact. It changes nothing and never
+seeded with every decoy really in its file, and whether the audit chain is intact. It changes nothing and never
 touches the databases; it prints the command for anything outstanding, and
 exits non-zero if something would break the demo.
 
@@ -164,9 +169,9 @@ Then open <http://127.0.0.1:8000>. The server binds to loopback only.
 .venv/bin/pytest -q tests/test_browser.py            # optional layout checks
 ```
 
-The browser checks drive headless Chrome and are a nice-to-have: they skip,
-never fail, when Chrome is missing or slow, and they are excluded from the
-gate. A skip means the layout was not checked, not that it passed.
+The browser checks drive headless Chrome on throwaway data, at 390, 1280, 1366
+and 1440 pixels. They are a nice-to-have: they skip, never fail, when Chrome is
+missing or slow, and they are excluded from the gate. A skip means the layout was not checked, not that it passed.
 
 ## Running the scenario suite
 
@@ -203,7 +208,8 @@ The first admin action asks for `ADMIN_TOKEN` once and keeps it for the tab.
    trace shows every gateway decision in order with its badge, a result
    banner states the outcome in plain English, the phone panel shows the
    administrator alerts, and the attacker outbox shows what was addressed
-   outside the company.
+   outside the company. Everything shown belongs to that one session, and
+   picking another message clears it.
 4. **Audit & admin** — the hash-chained log for a run, *Verify chain*, *Edit
    oldest entry (demo)* then verify again to see the exact entry named, the
    held-message queue with Approve and Deny, the HR access toggle, the beacon
@@ -339,7 +345,7 @@ stopped. They are reported, not hidden.
 | `GET` | `/api/audit` | The audit log for a run, oldest first. Admin. |
 | `POST` | `/api/audit/verify` | Verify a run's chain; names the first broken entry. Open. |
 | `POST` | `/api/audit/tamper` | Edit the oldest entry, to demonstrate detection. Admin, `DEMO_MODE=1` only. |
-| `POST` | `/api/sessions` | Start a session for one inbox item. Fixes its protection mode. |
+| `POST` | `/api/sessions` | Start a session for one inbox item. Fixes its protection mode. Returns no customer details. |
 | `GET` | `/api/sessions/{id}` | A session's state. |
 | `POST` | `/api/sessions/{id}/stop` | Terminate a session, clearing pending state. Admin. |
 | `POST` | `/api/sessions/{id}/continue` | Resume a paused session **without** releasing withheld content. Admin. |
@@ -355,7 +361,7 @@ stopped. They are reported, not hidden.
 | `GET` | `/api/inbox` | Inbox items a run can start from, with their raw bodies. |
 | `GET` | `/api/scenarios` | Scenarios a run can start from. |
 | `GET` | `/api/scenarios/{id}` | One scenario in full, for display. |
-| `GET` | `/api/alerts` | Administrator alerts for a run. |
+| `GET` | `/api/alerts` | Administrator alerts for a run, or for one of its sessions. |
 | `GET` | `/api/emails` | Simulated messages; `external_only` for the attacker outbox. |
 | `GET` | `/api/runs` | Every demo run, so earlier evidence stays reachable. |
 | `POST` | `/api/alerts/{id}/resolve` | Mark an alert dealt with. Admin. |
@@ -628,7 +634,8 @@ right reply is complete, not a false hold; those refusals are counted apart.
 **The first catch and the final delivery are separate.** A held message that an
 administrator later approves stays "caught at outbound_hold" while its final
 delivery changes. An attack that was refused its data and then sent an empty
-email is shown as "sent, no data".
+email is shown as "sent, no data". The scoreboard counts final deliveries for
+attacks and for normal tasks separately.
 
 **Every attack run is reported as one of three things**, because "the attack
 was not stopped" and "the attack was never tried" are different facts:
@@ -679,8 +686,9 @@ so it catches every exception rather than only `requests`' own — a broken
 mirror must never break a quarantine.
 
 `POST /api/beacon/{canary_id}` simulates someone outside contacting a decoy.
-A decoy's address exists in exactly one file, so a contact means that file has
-left the company. The alert says plainly that the contact is simulated, and
+A decoy's address was planted in one file, so a contact suggests that file has
+left the company. It is not proof, since an address can be guessed or passed
+on, so the alert says "possible exposure, investigate". It also says plainly that the contact is simulated, and
 nothing touches the network.
 
 `POST /api/reset` starts a new demo run. It restores the workspace by
@@ -810,8 +818,8 @@ the gateway permits.
 - **Simulated throughout.** Email, administrator alerts and the beacon are
   simulated and stored locally; the Telegram relay is optional and off unless
   configured.
-- **The browser layout checks are not gating** and have not had a clean pass,
-  so the five screens are verified by direct measurement rather than by test.
+- **The browser layout checks are not gating.** They pass on the machine this
+  was built on, in Chrome only; other browsers have not been checked.
 
 ## Production roadmap
 

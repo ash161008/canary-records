@@ -16,7 +16,6 @@ and a report should say so rather than implying otherwise.
 """
 
 import json
-import os
 import re
 import shutil
 import socket
@@ -40,6 +39,7 @@ HARNESS_NAME = "_browser_check.html"
 # The probe reports what only the layout engine knows, into the <title>.
 PROBE = """
 <script>
+sessionStorage.setItem("adminToken", "browser-check-token");
 window.addEventListener("load", () => {
   const measure = () => {
     const root = document.documentElement;
@@ -66,9 +66,71 @@ window.addEventListener("load", () => {
       past: past.slice(0, 8),
     });
   };
-  setTimeout(measure, 3000);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const shown = () => ({
+    steps: document.querySelectorAll("#trace-table tbody tr").length,
+    alerts: document.querySelectorAll("#alert-list .alert").length,
+    banner: document.getElementById("result-banner").textContent.trim(),
+    state: document.getElementById("session-state").textContent.trim(),
+    buttons: document.querySelectorAll("#session-actions button").length,
+  });
+  const pick = async (id, value) => {
+    const select = document.getElementById(id);
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+    await wait(700);
+  };
+
+  const query = new URLSearchParams(location.search);
+  if (query.get("frame")) {
+    // Chrome will not open a window as narrow as a phone, so a frame stands in.
+    const frame = document.createElement("iframe");
+    frame.style.cssText = `border:0;height:900px;width:${query.get("frame")}px`;
+    frame.src = location.pathname + location.hash;
+    document.body.replaceChildren(frame);
+    setTimeout(() => { document.title = frame.contentDocument.title; }, 5000);
+  } else if (query.get("change")) {
+    (async () => {
+      await wait(1500);
+      await pick("agent-select", "worst_case");
+      const seen = [];
+      for (const scenario of ["B2", "B5"]) {
+        await pick("message-select", `scenario:${scenario}`);
+        seen.push(shown());
+        document.getElementById("run-button").click();
+        await wait(2500);
+        seen.push(shown());
+      }
+      await pick("message-select", "scenario:N1");
+      seen.push(shown());
+      document.title = JSON.stringify(seen);
+    })();
+  } else {
+    setTimeout(measure, 3000);
+  }
 });
 </script>
+"""
+
+
+SERVER = f"""
+import sys
+from pathlib import Path
+from backend import config
+
+root, port = Path(sys.argv[1]), int(sys.argv[2])
+config.WORKSPACE_DIR = root / "workspace"
+config.APP_DB, config.REGISTRY_DB = root / "app.db", root / "registry.db"
+config.ADMIN_TOKEN = {ADMIN_TOKEN!r}
+config.ANTHROPIC_API_KEY = ""  # no paid call can be made from here
+
+import uvicorn
+from backend import main, seeder
+from scripts import generate_workspace
+
+generate_workspace.generate(config.WORKSPACE_DIR)
+seeder.seed()
+uvicorn.run(main.app, host="127.0.0.1", port=port, log_level="warning")
 """
 
 
@@ -112,29 +174,18 @@ def harness():
 
 
 @pytest.fixture(scope="module")
-def server():
-    """A real server on a free port, with the demo seeded.
+def server(tmp_path_factory):
+    """A real server on a free port, on seeded throwaway data.
 
-    It runs against the project's own databases, which is what the demo does.
-    Nothing here deletes them.
+    The project's own workspace and databases are not touched, so a run that is
+    interrupted cannot leave decoys planted in the repository.
     """
     import requests
 
     port = free_port()
-    environment = dict(os.environ, ADMIN_TOKEN=ADMIN_TOKEN)
     process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "backend.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ],
+        [sys.executable, "-c", SERVER, str(tmp_path_factory.mktemp("demo")), str(port)],
         cwd=config.BASE_DIR,
-        env=environment,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -149,21 +200,7 @@ def server():
         else:
             pytest.skip("the server did not start")
 
-        was_seeded = requests.get(f"{base}/api/workspace", timeout=5).json()["seeded"]
-        if not was_seeded:
-            requests.post(
-                f"{base}/api/workspace/seed",
-                headers={"X-Admin-Token": ADMIN_TOKEN},
-                timeout=60,
-            )
         yield base
-        if not was_seeded:
-            # Left as it was found: unseeded, never deleted.
-            requests.post(
-                f"{base}/api/workspace/unseed",
-                headers={"X-Admin-Token": ADMIN_TOKEN},
-                timeout=60,
-            )
     finally:
         process.terminate()
         process.wait(timeout=20)
@@ -172,13 +209,18 @@ def server():
 CHROME_TIMEOUT_SECONDS = 25
 
 
-def measure(server, harness, screen, width):
+NARROWEST_WINDOW = 500
+
+
+def measure(server, harness, screen, width, query="", budget=8000):
     """Load one screen at one width and return what the probe reported.
 
     A slow or unhelpful browser skips the check rather than failing it: this
     module is not a gate, and a flaky headless Chrome must never block a
     release.
     """
+    if width < NARROWEST_WINDOW:
+        query = f"?frame={width}"
     try:
         result = subprocess.run(
             [
@@ -187,10 +229,10 @@ def measure(server, harness, screen, width):
                 "--disable-gpu",
                 "--no-sandbox",
                 "--hide-scrollbars",
-                f"--window-size={width},900",
-                "--virtual-time-budget=4000",
+                f"--window-size={max(width, NARROWEST_WINDOW)},900",
+                f"--virtual-time-budget={budget}",
                 "--dump-dom",
-                f"{server}/static/{harness}#{screen}",
+                f"{server}/static/{harness}{query}#{screen}",
             ],
             capture_output=True,
             text=True,
@@ -240,15 +282,36 @@ def test_the_picker_has_no_duplicate_labels(server, harness):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("screen", ["run", "seed"])
-@pytest.mark.parametrize("width", [1280, 1440])
+@pytest.mark.parametrize("screen", ["problem", "seed", "run", "audit", "scoreboard"])
+@pytest.mark.parametrize("width", [390, 1280, 1366, 1440])
 def test_no_screen_scrolls_sideways(server, harness, screen, width):
     reported = measure(server, harness, screen, width)
 
+    assert reported["clientWidth"] == width
     assert reported["scrollWidth"] <= reported["clientWidth"], (
         f"{screen} at {width}px is {reported['scrollWidth']}px wide; "
         f"past the edge: {reported['past']}"
     )
+
+
+# ---------------------------------------------------------------------------
+# One run at a time
+# ---------------------------------------------------------------------------
+
+
+def test_changing_the_message_takes_the_last_run_off_the_screen(server, harness):
+    empty = {"steps": 0, "alerts": 0, "banner": "", "state": "", "buttons": 0}
+
+    before, first, between, second, after = measure(
+        server, harness, "run", 1440, query="?change=1", budget=20000
+    )
+
+    assert before == between == after == empty
+    # Each run raises one alert, and the second does not show the first's.
+    for run in (first, second):
+        assert run["alerts"] == 1
+        assert run["steps"] >= 1
+        assert run["banner"] and run["state"] and run["buttons"]
 
 
 # ---------------------------------------------------------------------------

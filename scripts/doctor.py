@@ -199,6 +199,14 @@ def check_workspace() -> None:
         record("fail", "the decoy registry could not be read", type(error).__name__)
         return
 
+    try:
+        seeder.require_decoys_in_place()
+    except seeder.DecoysMissing as error:
+        # The count goes in the heading, and the fix beneath it.
+        problem, _, fix = str(error).partition(", ")
+        record("fail", problem, fix)
+        return
+
     if seeded:
         record("ok", f"workspace seeded with {count} decoys")
     else:
