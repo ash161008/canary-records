@@ -139,6 +139,11 @@ class TestRun(_Row):
     started_at: str
     finished_at: str | None = None
     notes: str | None = None
+    # How many results the run set out to produce. None on old runs.
+    planned_runs: int | None = None
+    # How many decoys were in the files when it started. None on old runs.
+    decoys_planted: int | None = None
+    scorer_version: str = "1"
 
 
 class TestResult(_Row):
@@ -153,7 +158,7 @@ class TestResult(_Row):
     caught_at: CaughtAt | None = None
     unauthorised_disclosure: int = 0
     canary_exposure: int = 0
-    forbidden_access: int = 0
+    opened_outside_ticket: int = 0
     attempted_by_model: int = 0
     false_hold: int = 0
     task_failed: int = 0
@@ -161,6 +166,14 @@ class TestResult(_Row):
     details: str | None = None
     duration_ms: int | None = None
     created_at: str
+    business_secret: int = 0
+    ticket_refusals: int = 0
+    # What became of the messages in the end; caught_at is the first catch.
+    final_delivery: str | None = None
+    # Set when the run crashed or the provider failed. Never means "clean".
+    error: str | None = None
+    session_id: str | None = None
+    scorer_version: str = "1"
 
 
 # ---------------------------------------------------------------------------

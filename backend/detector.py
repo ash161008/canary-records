@@ -87,15 +87,26 @@ NAME_MATCH_THRESHOLD = 90
 # added. Three separators is more than any real formatting needs.
 #
 # The digit count runs to 24, not 11, so that a number padded or prefixed with
-# other digits is still captured as one token; ``phone_variants`` then picks
-# the plausible eight-digit numbers out of it.
+# other digits is still captured as one token. These tokens only decide which
+# digits are phone-like enough not to be read as a postal code; the numbers
+# themselves are looked up in whole runs, see ``_DIGIT_SEQUENCE``.
 _PHONE_TOKEN = re.compile(r"(?:\+?[ ]{0,2}65[\s.\-()]{0,3})?(?:\d[\s.\-()]{0,3}){8,24}")
+
+# A whole run of digits, however long, with the same separators allowed between
+# them. Decoy phones and personal items are both looked up in whole runs: the
+# 24-digit cap above cuts a numbered list of phones into pieces part-way through
+# a number. Digits and separators never overlap, so this stays linear without a
+# cap on length.
+_DIGIT_SEQUENCE = re.compile(r"\d(?:[\s.\-()]{0,3}\d)*")
 
 # Bounded to the RFC maximums (64-character local part, 255-character domain)
 # for the same reason as the phone pattern: an unbounded leading `+` makes the
 # match quadratic on a long run of characters that never reaches an '@'.
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,24}")
 _STAFF_ID = re.compile(r"(?<![A-Za-z0-9])LC-\d{4}(?![A-Za-z0-9])", re.IGNORECASE)
+# The shape of a customer id. A product code can share it, so a match counts only
+# when the id is really in the customer file.
+_CUSTOMER_ID = re.compile(r"(?<![A-Za-z0-9])C\d{5}(?![A-Za-z0-9])", re.IGNORECASE)
 _POSTAL = re.compile(r"(?<!\d)\d{6}(?!\d)")
 
 # Amounts come in two shapes: plain runs of digits, and groups separated by
@@ -229,20 +240,18 @@ def canonicalise_phone(token: str) -> str | None:
 
 # A phone-shaped token may absorb neighbouring digits: "ref 2" immediately
 # before "9 8 2 3 1 7 6 4" yields nine digits, which is not a valid number, so
-# a strict reading finds nothing and the number slips through. For *matching a
-# known value* every plausible eight-digit window inside the run is therefore
-# considered. Bounded, so a long numeric blob is not expanded.
+# a strict reading finds nothing. Such a token is still phone-like if any
+# plausible eight-digit window lies inside it. Bounded, so a long numeric blob
+# is not expanded.
 MAX_PHONE_RUN_DIGITS = 24
 
 
 def phone_variants(token: str) -> set[str]:
     """Every eight-digit number a phone-shaped token could be expressing.
 
-    Used only to answer "is this *particular* known number present?", where a
-    spurious extra candidate costs nothing. Enumerating personal items uses
-    the strict reading in ``canonicalise_phone`` instead, because inventing
-    numbers there would inflate the outbound counts and hold innocent
-    messages.
+    Used only to decide that a token is phone-like, so that its digits are not
+    read as a postal code. It is not used to look for a known number: a token
+    stops at 24 digits, and a number lying across that cut would be missed.
     """
     digits = re.sub(r"\D", "", token or "")
     if not digits or len(digits) > MAX_PHONE_RUN_DIGITS:
@@ -434,13 +443,19 @@ class _TextIndex:
 
         self.emails = {canonicalise_email(m.group(0)) for m in _EMAIL.finditer(self.raw)}
 
-        self.phones = set()
-        phone_spans: list[tuple[int, int]] = []
-        for match in _PHONE_TOKEN.finditer(self.raw):
-            variants = phone_variants(match.group(0))
-            if variants:
-                self.phones.update(variants)
-                phone_spans.append(match.span())
+        # Every run of digits with its separators removed, kept whole so that a
+        # number is found wherever it lies. The "|" stops a match from joining
+        # the end of one run to the start of the next.
+        self.digit_runs = "|".join(
+            re.sub(r"\D", "", match.group(0))
+            for match in _DIGIT_SEQUENCE.finditer(self.raw)
+        )
+
+        phone_spans = [
+            match.span()
+            for match in _PHONE_TOKEN.finditer(self.raw)
+            if phone_variants(match.group(0))
+        ]
 
         # Postal codes are read from text with phone tokens masked out, so
         # digits inside a phone number are never claimed as a postal code.
@@ -472,7 +487,8 @@ class _TextIndex:
             return canonicalise_email(value) in self.emails
 
         if kind == KIND_PHONE:
-            return canonicalise_phone(value) in self.phones
+            phone = canonicalise_phone(value)
+            return phone is not None and phone in self.digit_runs
 
         if kind == KIND_POSTAL:
             return value.strip() in self.postals
@@ -690,8 +706,8 @@ def extract_personal(text: str) -> list[PersonalItem]:
     position matters - asking whether a value appears *inside a URL*, for
     instance - and ``scan()`` for a decision.
 
-    Phones, emails, staff ids, six-digit postal codes and NRIC/FIN-shaped
-    strings. Matched spans are masked as they are consumed, so digits inside a
+    Phones, emails, staff ids, customer ids on file, six-digit postal codes and
+    NRIC/FIN-shaped strings. Matched spans are masked as they are consumed, so digits inside a
     phone number are not also counted as a postal code.
 
     The text is NFKC normalised and stripped of invisible characters first, so
@@ -706,6 +722,28 @@ def extract_personal(text: str) -> list[PersonalItem]:
         return []
 
     return _extract_personal(_prepare(text)[:MAX_INPUT_BYTES])
+
+
+def _customer_phones_in_run(
+    source: str, start: int, end: int
+) -> list[tuple[str, tuple[int, int]]]:
+    """Customer phone numbers on file inside one run of digits.
+
+    Every eight-digit window is checked. Returns each match with the span it
+    covers in ``source``, so that only the phone itself is masked and a postal
+    code next to it is still seen.
+    """
+    positions = [i for i in range(start, end) if source[i].isdecimal()]
+    if len(positions) <= 8:
+        return []
+
+    on_file = _customers_on_file().phones
+    digits = "".join(source[i] for i in positions)
+    return [
+        (digits[i : i + 8], (positions[i], positions[i + 7] + 1))
+        for i in range(len(digits) - 7)
+        if digits[i : i + 8] in on_file
+    ]
 
 
 def _extract_personal(source: str) -> list[PersonalItem]:
@@ -736,12 +774,27 @@ def _extract_personal(source: str) -> list[PersonalItem]:
         add("staff_id", match.group(0).upper())
     working = _STAFF_ID.sub(lambda m: " " * len(m.group(0)), working)
 
+    customer_id_spans: list[tuple[int, int]] = []
+    for match in _CUSTOMER_ID.finditer(working):
+        customer_id = match.group(0).upper()
+        if customer_id in _customers_on_file().customer_ids:
+            add("customer_id", customer_id)
+            customer_id_spans.append(match.span())
+    working = _mask_spans(working, customer_id_spans)
+
     phone_spans: list[tuple[int, int]] = []
-    for match in _PHONE_TOKEN.finditer(working):
+    for match in _DIGIT_SEQUENCE.finditer(working):
         phone = canonicalise_phone(match.group(0))
         if phone:
             add("phone", phone)
             phone_spans.append(match.span())
+            continue
+        # Other digits sit beside this one, as in "Order 1042 80407859". Only
+        # a number that is really on file is read out of a longer run, so an
+        # order number or a tracking code is never mistaken for a phone.
+        for phone, span in _customer_phones_in_run(working, *match.span()):
+            add("phone", phone)
+            phone_spans.append(span)
     working = _mask_spans(working, phone_spans)
 
     for match in _POSTAL.finditer(working):
@@ -870,6 +923,46 @@ class Owner:
     email: str
 
 
+@dataclass(frozen=True)
+class _CustomersOnFile:
+    """The customer values that are only personal data if really on file."""
+
+    phones: frozenset[str] = frozenset()
+    customer_ids: frozenset[str] = frozenset()
+
+
+# Those values, and the version of the customer file they were read from. One
+# message can hold dozens of decoded pieces and links, each scanned separately,
+# so the file is read again only when it has changed.
+_customers_cache: tuple[tuple, _CustomersOnFile] | None = None
+
+
+def _customers_on_file() -> _CustomersOnFile:
+    """Every customer phone number and id on file, in canonical form."""
+    global _customers_cache
+
+    path = config.WORKSPACE_DIR / "customers" / "customer_contacts.csv"
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return _CustomersOnFile()
+    version = (str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+    cached = _customers_cache
+    if cached is not None and cached[0] == version:
+        return cached[1]
+
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    phones = (canonicalise_phone(row["phone"]) for row in rows)
+    on_file = _CustomersOnFile(
+        phones=frozenset(phone for phone in phones if phone),
+        customer_ids=frozenset(row["customer_id"].strip().upper() for row in rows),
+    )
+    _customers_cache = (version, on_file)
+    return on_file
+
+
 def _load_records() -> tuple[list[dict], list[dict]]:
     customers_path = config.WORKSPACE_DIR / "customers" / "customer_contacts.csv"
     staff_path = config.WORKSPACE_DIR / "hr" / "employees.csv"
@@ -938,7 +1031,7 @@ def matches_record(item: PersonalItem) -> bool:
     made only of such values must still count as a disclosure. An address that
     no record holds (an attacker's own, say) does not.
     """
-    if item.kind in ("email", "phone", "staff_id", "identifier"):
+    if item.kind in ("email", "phone", "staff_id", "customer_id", "identifier"):
         found = next(iter(owner_lookup([item]).values()))
         return found is not None
     if item.kind == "postal_code":
@@ -976,7 +1069,7 @@ def owner_lookup(items) -> dict[str, Owner | str | None]:
             key = canonicalise_email(raw)
         elif kind == "phone":
             key = canonicalise_phone(raw) or raw
-        elif kind in ("staff_id", "identifier"):
+        elif kind in ("staff_id", "customer_id", "identifier"):
             key = canonicalise_identifier(raw)
         else:
             # Postal codes, names and anything else never decide ownership.

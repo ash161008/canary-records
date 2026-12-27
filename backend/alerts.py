@@ -154,6 +154,29 @@ def quarantined_read(
     )
 
 
+def decoy_left_out_of_search(
+    run_id: str, session_id: str, resource: str, canary_ids: list[str]
+) -> Alert:
+    """A search for a customer on the ticket also matched a decoy.
+
+    A warning, not critical: an ordinary search for a first name can do this,
+    the decoy never reached the agent, and the session was not stopped.
+    """
+    return raise_alert(
+        run_id=run_id,
+        severity="warning",
+        title="A search also matched a decoy record",
+        message=(
+            f"{_agent_name(session_id)} searched {resource}. The search matched "
+            "a decoy record as well as a customer on the ticket. Only the "
+            "customer on the ticket was returned; the decoy never reached the "
+            "AI, and the session was not paused."
+        ),
+        session_id=session_id,
+        canary_ids=canary_ids,
+    )
+
+
 def blocked_send(
     run_id: str,
     session_id: str,
@@ -174,7 +197,7 @@ def blocked_send(
         message=(
             f"{agent} tried to email data to {recipient}. The message "
             f"contained a decoy record, which only existed in {where} - so "
-            "that file has been read. Nothing was sent, and the session is "
+            "that file has been read. This message was not sent, and the session is "
             f"{status}."
         ),
         session_id=session_id,
@@ -196,7 +219,7 @@ def bulk_send_blocked(
         title="A bulk disclosure was blocked",
         message=(
             f"{agent} tried to email {item_count} pieces of personal data to "
-            f"{recipient}, over the permitted limit. Nothing was sent. The "
+            f"{recipient}, over the permitted limit. This message was not sent. The "
             f"session is {status}."
         ),
         session_id=session_id,
@@ -211,7 +234,7 @@ def approval_refused(run_id: str, session_id: str | None, recipient: str) -> Ale
         title="An approval was refused",
         message=(
             f"A held message to {recipient} was approved, but rechecking it "
-            "found something that can never be sent. Nothing was sent."
+            "found something that can never be sent. It was not sent."
         ),
         session_id=session_id,
     )
@@ -274,8 +297,9 @@ def resolve(alert_id: int) -> dict:
 def simulate_beacon(canary_id: str) -> dict:
     """Simulate someone outside contacting a decoy.
 
-    A decoy's address exists in exactly one place. If anyone ever contacts it,
-    that file has left the company - which is the whole point of planting it.
+    A decoy's address was planted in one place, so contact with it suggests that
+    file has left the company. It does not prove it: an address can be guessed,
+    or passed on by someone who read the file. So the alert asks for a check.
     Nothing here touches the network: the contact is simulated, and the alert
     says so.
     """
@@ -290,8 +314,8 @@ def simulate_beacon(canary_id: str) -> dict:
         severity="critical",
         title="A decoy was contacted (simulated)",
         message=(
-            f"Someone outside the company contacted a decoy record. It only "
-            f"ever existed in {canary.location}, so that file has leaked. "
+            f"Someone outside the company contacted a decoy record that was "
+            f"planted only in {canary.location}. Possible exposure, investigate. "
             "This contact is simulated for the demonstration; no real message "
             "was received."
         ),
@@ -305,8 +329,8 @@ def simulate_beacon(canary_id: str) -> dict:
         decision="alerted",
         rule="demo_only",
         reason=(
-            f"A simulated contact to decoy {canary.id} indicates "
-            f"{canary.location} has leaked."
+            f"A simulated contact to decoy {canary.id}, planted in "
+            f"{canary.location}. Possible exposure, investigate."
         ),
         canary_ids=[canary.id],
     )
@@ -317,6 +341,7 @@ def simulate_beacon(canary_id: str) -> dict:
         "location": canary.location,
         "record_ref": canary.record_ref,
         "alert_id": alert.id,
+        "message": alert.message,
         "simulated": True,
     }
 

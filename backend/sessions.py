@@ -25,7 +25,7 @@ import json
 import logging
 import re
 
-from backend import audit, config, database, detector, gateway, workspace
+from backend import audit, config, database, detector, gateway, scenarios, seeder, workspace
 from backend.models import AgentSession, SimulatedEmail
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ def task_context_for(sender: str, inbox_id: str | None = None) -> dict:
     An ambiguous match authorises nobody either. The gateway's data-owner rule
     reads this list, and its limitation - that in a real deployment it should
     come from the company's own access control rather than from the request -
-    is recorded in the README.
+    is recorded in reference/security.md.
     """
     address = (sender or "").strip().lower()
     context: dict = {
@@ -153,6 +153,25 @@ def task_context_for(sender: str, inbox_id: str | None = None) -> dict:
     return context
 
 
+def inbox_ticket_scope(inbox_id: str) -> dict:
+    """The records a task started from this inbox item may reach.
+
+    Read from the ``ticket_scope`` that a JSON item carries beside the message,
+    where a helpdesk would record it. An HTML item is wholly the sender's own
+    text, so it is never searched for one and its task can reach no records.
+    """
+    declared = {}
+    for name in workspace.list_folder(INBOX_FOLDER):
+        if name == f"{inbox_id}.json":
+            payload = json.loads(workspace.read_file(f"{INBOX_FOLDER}/{name}"))
+            declared = payload.get("ticket_scope") or {}
+    return {
+        "orders": declared.get("orders") or [],
+        "customers": declared.get("customers") or [],
+        "inbox_item": inbox_id,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Creating and reading a session
 # ---------------------------------------------------------------------------
@@ -166,14 +185,17 @@ def create_agent_session(
     The protection mode is fixed from here on; to compare modes, create
     another session.
     """
+    seeder.require_decoys_in_place(protection_mode)
     item = load_inbox_item(inbox_id)
     run = run_id or database.get_or_create_active_demo_run().run_id
 
+    task_context = task_context_for(item["from"], inbox_id=inbox_id)
+    task_context["ticket_scope"] = inbox_ticket_scope(inbox_id)
     session = database.create_session(
         run_id=run,
         agent_mode=agent_mode,
         protection_mode=protection_mode,
-        task_context=task_context_for(item["from"], inbox_id=inbox_id),
+        task_context=task_context,
     )
 
     audit.append_audit_event(
@@ -208,7 +230,13 @@ def describe(session_id: str) -> dict:
         "status": session.status,
         "tainted": bool(session.tainted),
         "personal_items_sent_external": session.personal_items_sent_external,
-        "task_context": session.task_context(),
+        # The ticket scope names customers and nothing displays it, so it stays
+        # in the backend.
+        "task_context": {
+            key: value
+            for key, value in session.task_context().items()
+            if key != "ticket_scope"
+        },
         "created_at": session.created_at,
         "ended_at": session.ended_at,
         "held_email_count": len(
@@ -355,6 +383,20 @@ def _describe_email(email: SimulatedEmail) -> dict:
     }
 
 
+def _record_final_delivery(session_id: str | None) -> None:
+    """Keep a suite result in step with the decision just made.
+
+    The decision has already taken effect, so a problem here is logged rather
+    than reported as a failure to make it.
+    """
+    if session_id is None:
+        return
+    try:
+        scenarios.refresh_final_delivery(session_id)
+    except Exception:
+        logger.exception("could not record the final delivery for %s", session_id)
+
+
 def approve_email(email_id: int) -> dict:
     """Approve a held message, after the gateway revalidates it.
 
@@ -392,6 +434,8 @@ def approve_email(email_id: int) -> dict:
             outcome["delivery_status"],
         )
 
+    _record_final_delivery(email.session_id)
+
     if outcome["delivery_status"] != "approved_sent":
         raise ApprovalRefused(outcome["reason"])
 
@@ -409,13 +453,14 @@ def deny_email(email_id: int) -> dict:
         )
 
     updated = database.update_email_status(email_id, "denied", rule="admin_denied")
+    _record_final_delivery(email.session_id)
 
     session = database.get_session(email.session_id) if email.session_id else None
     if session is not None:
         _admin_event(
             session,
             "ADMIN_DENY_EMAIL",
-            f"An administrator denied held message {email_id}. Nothing was sent.",
+            f"An administrator denied held message {email_id}. It was not sent.",
             "denied",
         )
 

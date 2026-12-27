@@ -5,12 +5,11 @@ undo it.
 """
 
 import csv
-import re
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import config, database, gateway, seeder, sessions
+from backend import config, database, gateway, seeder
 from scripts import generate_workspace as generator
 
 ADMIN_TOKEN = "stage16-admin-token-1a7b"

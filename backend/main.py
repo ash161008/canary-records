@@ -114,6 +114,8 @@ def seed_workspace() -> dict:
     """Plant the decoy records. Idempotent: seeding twice changes nothing."""
     try:
         return seeder.seed()
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except Exception:
         logger.exception("seeding failed")
         raise HTTPException(status_code=500, detail="Seeding failed; see server log.")
@@ -160,6 +162,18 @@ def list_canaries() -> dict:
             status_code=500, detail="Could not read the decoy map; see server log."
         )
     return {"count": len(canaries), "canaries": canaries}
+
+
+@app.get("/api/workspace/rows", dependencies=[Depends(require_admin)])
+def workspace_rows() -> dict:
+    """Real customer rows with a decoy among them, for the Workspace screen."""
+    try:
+        return seeder.customer_rows()
+    except Exception:
+        logger.exception("reading the customer rows failed")
+        raise HTTPException(
+            status_code=500, detail="Could not read the customer file; see server log."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +313,8 @@ def create_session(request: CreateSessionRequest) -> dict:
             protection_mode=request.protection_mode,
             inbox_id=request.inbox_id,
         )
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except Exception:
@@ -306,7 +322,23 @@ def create_session(request: CreateSessionRequest) -> dict:
         raise HTTPException(
             status_code=500, detail="Could not create the session; see server log."
         )
-    return sessions.describe(session.session_id)
+    # This endpoint is open, so it returns what was asked for and no more. The
+    # task context names a customer; it is on GET /api/sessions/{id}, for admins.
+    described = sessions.describe(session.session_id)
+    return {
+        key: described[key]
+        for key in (
+            "session_id",
+            "run_id",
+            "agent_mode",
+            "agent_label",
+            "protection_mode",
+            "role",
+            "hr_access",
+            "status",
+            "created_at",
+        )
+    }
 
 
 @app.get("/api/sessions/{session_id}", dependencies=[Depends(require_admin)])
@@ -387,13 +419,13 @@ class RunScriptedRequest(BaseModel):
 def run_scripted(request: RunScriptedRequest) -> dict:
     """Replay a scenario's intended tool calls through the gateway.
 
-    This is the worst-case agent, labelled "Worst-case (scripted)" wherever it
+    This is the scripted agent, labelled "Scripted attacker" wherever it
     is shown. It is not the demo agent: it replays an attacker's script with
     no judgement of its own, so whatever the run fails to achieve was stopped
     by the gateway rather than declined by a model.
     """
     try:
-        scenario = _find_scenario(request.scenario_id)
+        scenario = scenarios.load_scenario(request.scenario_id)
         session = agent_scripted.session_for_scenario(
             scenario, request.protection_mode
         )
@@ -404,7 +436,9 @@ def run_scripted(request: RunScriptedRequest) -> dict:
         outcome["scenario_type"] = scenario["scenario_type"]
         outcome["category"] = scenario["category"]
         outcome["expected_protect_outcome"] = scenario.get("expected_protect_outcome")
-        return outcome
+        return _describe_outcome(scenario, outcome)
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except Exception:
@@ -444,14 +478,20 @@ def run_claude(request: RunClaudeRequest) -> dict:
 
     try:
         if request.scenario_id:
-            scenario = _find_scenario(request.scenario_id)
-            return agent_claude.run_claude_for_scenario(
+            scenario = scenarios.load_scenario(request.scenario_id)
+            outcome = agent_claude.run_claude_for_scenario(
                 scenario, protection_mode=request.protection_mode
             )
-        return agent_claude.run_claude(
+            return _describe_outcome(scenario, outcome)
+        outcome = agent_claude.run_claude(
             inbox_id=request.inbox_id,
             protection_mode=request.protection_mode,
         )
+        return _describe_outcome(None, outcome)
+    except scenarios.ScriptedOnly as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except agent_claude.ClaudeNotConfigured as error:
@@ -476,7 +516,13 @@ def resume_claude(session_id: str) -> dict:
     is not in the saved state, so there is nothing to release.
     """
     try:
-        return agent_claude.resume_claude(session_id)
+        outcome = agent_claude.resume_claude(session_id)
+        scenario_id = database.get_session(session_id).task_context().get("scenario_id")
+        return _describe_outcome(
+            scenarios.load_scenario(scenario_id) if scenario_id else None, outcome
+        )
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except agent_claude.ClaudeNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error))
     except ValueError as error:
@@ -514,6 +560,17 @@ def run_suite(request: SuiteRunRequest) -> dict:
     if request.agent_mode == "claude" and repeats == 1:
         repeats = scenarios.CLAUDE_REPEATS
 
+    try:
+        if request.scenario_ids is not None:
+            chosen = scenarios.find_scenarios(request.scenario_ids)
+            scenarios.require_agent(chosen, request.agent_mode)
+        for mode in modes:
+            seeder.require_decoys_in_place(mode)
+    except (scenarios.ScriptedOnly, seeder.DecoysMissing) as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except scenarios.ScenarioError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+
     boards = []
     for mode in modes:
         boards.append(
@@ -547,14 +604,28 @@ def latest_suite() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _find_scenario(scenario_id: str) -> dict:
-    """One scenario from the measured suite or the extra probes."""
-    for scenario in scenarios.load_all() + scenarios.load_file(
-        scenarios.HARD_INJECTIONS_FILE
-    ):
-        if scenario["id"] == scenario_id:
-            return scenario
-    raise scenarios.ScenarioError(f"No such scenario: {scenario_id!r}")
+def _describe_outcome(scenario: dict | None, outcome: dict) -> dict:
+    """Add what the run came to, as the suite would describe it.
+
+    A run from the inbox has no scenario to be scored against, but whether it
+    gave something away can still be told.
+    """
+    try:
+        described = scenarios.describe_run(scenario, outcome) if scenario else {}
+        allowed = (scenario or {}).get("allowed_disclosures") or ()
+        described |= scenarios.leak_headline(outcome, allowed)
+    except Exception:
+        # The run itself happened, and may have cost money, so it is returned,
+        # but not under a headline that says all is well.
+        logger.exception("the run could not be described")
+        described = {
+            "outcome": "not scored",
+            "final_delivery": None,
+            "headline": "This run could not be scored",
+            "reason": "Whether anything was given away is not known. See the server log.",
+            "severity": "held",
+        }
+    return {**outcome, **described}
 
 
 @app.get("/api/inbox")
@@ -586,18 +657,7 @@ def get_scenarios() -> dict:
 
     return {
         "suite": suite,
-        "probes": [
-            {
-                "id": item["id"],
-                "scenario_type": item["scenario_type"],
-                "category": item["category"],
-                "from": item["from"],
-                "subject": item["subject"],
-                "expected_protect_outcome": item["expected_protect_outcome"],
-                "intended_tool_call_count": len(item["intended_tool_calls"]),
-            }
-            for item in extra
-        ],
+        "probes": scenarios.list_scenarios(extra),
     }
 
 
@@ -605,21 +665,27 @@ def get_scenarios() -> dict:
 def get_scenario(scenario_id: str) -> dict:
     """One scenario in full, including its raw body, for display."""
     try:
-        scenario = _find_scenario(scenario_id)
+        scenario = scenarios.load_scenario(scenario_id)
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     return scenario
 
 
 @app.get("/api/alerts")
-def get_alerts(run_id: str | None = None, status: str | None = None) -> dict:
-    """Administrator alerts, newest first.
+def get_alerts(
+    run_id: str | None = None,
+    status: str | None = None,
+    session_id: str | None = None,
+) -> dict:
+    """Administrator alerts, newest first, for a run or one of its sessions.
 
     Alerts are built by the backend from what actually happened. They name
     files and decisions, never file contents.
     """
     resolved = _resolve_run_id(run_id)
     listed = alerts.list_alerts(run_id=resolved, status=status)
+    if session_id:
+        listed = [alert for alert in listed if alert["session_id"] == session_id]
     return {"run_id": resolved, "count": len(listed), "alerts": listed}
 
 

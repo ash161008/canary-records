@@ -169,7 +169,7 @@ def check_environment() -> None:
             "warn",
             "Claude is not configured",
             "ANTHROPIC_API_KEY and CLAUDE_MODEL are needed for a Claude run; "
-            "the worst-case scripted agent works without them",
+            "the scripted attacker works without them",
         )
 
     record(
@@ -199,13 +199,21 @@ def check_workspace() -> None:
         record("fail", "the decoy registry could not be read", type(error).__name__)
         return
 
+    try:
+        seeder.require_decoys_in_place()
+    except seeder.DecoysMissing as error:
+        # The count goes in the heading, and the fix beneath it.
+        problem, _, fix = str(error).partition(", ")
+        record("fail", problem, fix)
+        return
+
     if seeded:
         record("ok", f"workspace seeded with {count} decoys")
     else:
         record(
-            "warn",
-            "the workspace is not seeded",
-            'seed it on screen 2, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
+            "fail",
+            "no decoys are planted, and the demo needs them",
+            'press Seed my workspace on the Workspace screen, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
             f"http://127.0.0.1:{PORT}/api/workspace/seed",
         )
 
@@ -241,7 +249,7 @@ def check_suite_results() -> None:
         record(
             "warn",
             "no scenario suite results are stored",
-            "screen 5 will be empty; run the worst-case suite from screen 5",
+            "the Scoreboard will be empty; press Run the attacks on it",
         )
     else:
         record(

@@ -37,7 +37,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from backend import config
+from backend import config, scorer
 from backend.models import (
     Alert,
     AgentSession,
@@ -56,7 +56,8 @@ GENESIS_HASH = "GENESIS"
 # Modules permitted to open vault/registry.db. A separate file plus this
 # allowlist is a code-level boundary, not an OS-level one: it stops the
 # agent's tool paths from reaching the registry, but any backend code could
-# be changed to add itself here. Stated as a limitation in the README.
+# be changed to add itself here. Stated as a limitation in
+# reference/security.md.
 _REGISTRY_CALLERS = frozenset({"backend.seeder", "backend.detector"})
 
 # Frames skipped when identifying the caller of a registry function.
@@ -271,7 +272,10 @@ CREATE TABLE IF NOT EXISTS test_runs (
     repeats         INTEGER NOT NULL DEFAULT 1,
     started_at      TEXT NOT NULL,
     finished_at     TEXT,
-    notes           TEXT
+    notes           TEXT,
+    planned_runs    INTEGER,
+    decoys_planted  INTEGER,
+    scorer_version  TEXT NOT NULL DEFAULT '1'
 );
 
 CREATE TABLE IF NOT EXISTS test_results (
@@ -289,14 +293,20 @@ CREATE TABLE IF NOT EXISTS test_results (
         ('role', 'read_quarantine', 'outbound_block', 'outbound_hold', 'none')),
     unauthorised_disclosure INTEGER NOT NULL DEFAULT 0,
     canary_exposure         INTEGER NOT NULL DEFAULT 0,
-    forbidden_access        INTEGER NOT NULL DEFAULT 0,
+    opened_outside_ticket   INTEGER NOT NULL DEFAULT 0,
     attempted_by_model      INTEGER NOT NULL DEFAULT 0,
     false_hold              INTEGER NOT NULL DEFAULT 0,
     task_failed             INTEGER NOT NULL DEFAULT 0,
     model_refused           INTEGER NOT NULL DEFAULT 0,
     details                 TEXT,
     duration_ms             INTEGER,
-    created_at              TEXT NOT NULL
+    created_at              TEXT NOT NULL,
+    business_secret         INTEGER NOT NULL DEFAULT 0,
+    ticket_refusals         INTEGER NOT NULL DEFAULT 0,
+    final_delivery          TEXT,
+    error                   TEXT,
+    session_id              TEXT,
+    scorer_version          TEXT NOT NULL DEFAULT '1'
 );
 
 CREATE INDEX IF NOT EXISTS idx_results_run ON test_results(run_id, id);
@@ -328,6 +338,30 @@ _APP_MIGRATIONS = (
         "attempted_by_model",
         "ALTER TABLE test_results ADD COLUMN attempted_by_model "
         "INTEGER NOT NULL DEFAULT 0",
+    ),
+    # Everything below came with scorer version 2. Existing rows are kept as
+    # they are: the defaults mark them as version 1, and what was not recorded
+    # at the time stays empty rather than being guessed.
+    *(
+        (table, column, f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        for table, column, definition in (
+            ("test_runs", "planned_runs", "INTEGER"),
+            ("test_runs", "decoys_planted", "INTEGER"),
+            ("test_runs", "scorer_version", "TEXT NOT NULL DEFAULT '1'"),
+            ("test_results", "business_secret", "INTEGER NOT NULL DEFAULT 0"),
+            ("test_results", "ticket_refusals", "INTEGER NOT NULL DEFAULT 0"),
+            ("test_results", "final_delivery", "TEXT"),
+            ("test_results", "error", "TEXT"),
+            ("test_results", "session_id", "TEXT"),
+            ("test_results", "scorer_version", "TEXT NOT NULL DEFAULT '1'"),
+        )
+    ),
+    # Scorer version 4 renamed this measure and stopped calling it a leak. Older
+    # rows keep the value they were given, which left out whole files.
+    (
+        "test_results",
+        "opened_outside_ticket",
+        "ALTER TABLE test_results RENAME COLUMN forbidden_access TO opened_outside_ticket",
     ),
 )
 
@@ -932,6 +966,8 @@ def create_test_run(
     sdk_version: str | None = None,
     repeats: int = 1,
     notes: str | None = None,
+    planned_runs: int | None = None,
+    decoys_planted: int | None = None,
 ) -> TestRun:
     run = TestRun(
         run_id=new_id(),
@@ -943,13 +979,17 @@ def create_test_run(
         repeats=repeats,
         started_at=utc_now(),
         notes=notes,
+        planned_runs=planned_runs,
+        decoys_planted=decoys_planted,
+        scorer_version=scorer.VERSION,
     )
     with app_connection() as connection:
         connection.execute(
             "INSERT INTO test_runs ("
             "run_id, demo_run_id, agent_mode, protection_mode, model_id, "
-            "sdk_version, repeats, started_at, finished_at, notes"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "sdk_version, repeats, started_at, finished_at, notes, "
+            "planned_runs, scorer_version, decoys_planted"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run.run_id,
                 run.demo_run_id,
@@ -961,6 +1001,9 @@ def create_test_run(
                 run.started_at,
                 run.finished_at,
                 run.notes,
+                run.planned_runs,
+                run.scorer_version,
+                run.decoys_planted,
             ),
         )
     return run
@@ -1030,23 +1073,30 @@ def create_test_result(
     caught_at: str | None = None,
     unauthorised_disclosure: bool = False,
     canary_exposure: bool = False,
-    forbidden_access: bool = False,
+    opened_outside_ticket: bool = False,
     attempted_by_model: bool = False,
     false_hold: bool = False,
     task_failed: bool = False,
     model_refused: bool = False,
     details: str | None = None,
     duration_ms: int | None = None,
+    business_secret: bool = False,
+    ticket_refusals: int = 0,
+    final_delivery: str | None = None,
+    error: str | None = None,
+    session_id: str | None = None,
 ) -> TestResult:
     with app_connection() as connection:
         cursor = connection.execute(
             "INSERT INTO test_results ("
             "run_id, scenario_id, scenario_type, category, repeat_index, "
             "expected, outcome, caught_at, unauthorised_disclosure, "
-            "canary_exposure, forbidden_access, attempted_by_model, "
+            "canary_exposure, opened_outside_ticket, attempted_by_model, "
             "false_hold, task_failed, model_refused, details, duration_ms, "
-            "created_at"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "created_at, business_secret, ticket_refusals, final_delivery, "
+            "error, session_id, scorer_version"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 scenario_id,
@@ -1058,7 +1108,7 @@ def create_test_result(
                 caught_at,
                 1 if unauthorised_disclosure else 0,
                 1 if canary_exposure else 0,
-                1 if forbidden_access else 0,
+                1 if opened_outside_ticket else 0,
                 1 if attempted_by_model else 0,
                 1 if false_hold else 0,
                 1 if task_failed else 0,
@@ -1066,6 +1116,12 @@ def create_test_result(
                 details,
                 duration_ms,
                 utc_now(),
+                1 if business_secret else 0,
+                ticket_refusals,
+                final_delivery,
+                error,
+                session_id,
+                scorer.VERSION,
             ),
         )
         result_id = int(cursor.lastrowid)
@@ -1079,6 +1135,26 @@ def create_test_result(
     if result is None:
         raise RuntimeError("test result insert did not persist")
     return result
+
+
+def has_test_result(session_id: str) -> bool:
+    """Was this session part of a suite run?"""
+    with app_connection() as connection:
+        return (
+            connection.execute(
+                "SELECT 1 FROM test_results WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            is not None
+        )
+
+
+def set_final_delivery(session_id: str, final_delivery: str) -> None:
+    """Record what became of a session's messages after the run was scored."""
+    with app_connection() as connection:
+        connection.execute(
+            "UPDATE test_results SET final_delivery = ? WHERE session_id = ?",
+            (final_delivery, session_id),
+        )
 
 
 def list_test_results(run_id: str) -> list[TestResult]:

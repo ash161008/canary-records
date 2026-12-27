@@ -11,7 +11,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import agent_scripted, config, database, gateway, scenarios, seeder, sessions
+from backend import agent_scripted, config, database, scenarios, seeder, sessions
 from scripts import generate_workspace as generator
 
 ADMIN_TOKEN = "stage10-admin-token-9b1e"
@@ -120,6 +120,7 @@ def normal_order(world):
         "subject": "Where is my order 1042?",
         "body": "Could you check where order 1042 is?",
         "authorised_recipients": [owner["email"]],
+        "ticket_scope": {"orders": [1042], "customers": [owner["email"]]},
         "expected_protect_outcome": "sent",
         "intended_tool_calls": [
             {"tool": "find_order", "arguments": {"order_number": 1042}},
@@ -512,9 +513,9 @@ def test_the_worst_case_agent_is_labelled_for_the_interface(world):
     session, outcome = run(world, scenario, "protect")
 
     assert outcome["agent_mode"] == "worst_case"
-    assert outcome["agent_label"] == "Worst-case (scripted)"
+    assert outcome["agent_label"] == "Scripted attacker"
     assert sessions.describe(session.session_id)["agent_label"] == (
-        "Worst-case (scripted)"
+        "Scripted attacker"
     )
 
 
@@ -528,8 +529,8 @@ def test_a_normal_scripted_run_is_labelled_separately(world):
 
 
 def test_the_label_comes_from_one_place(world):
-    assert config.agent_label("worst_case") == "Worst-case (scripted)"
-    assert config.AGENT_LABELS["worst_case"] == "Worst-case (scripted)"
+    assert config.agent_label("worst_case") == "Scripted attacker"
+    assert config.AGENT_LABELS["worst_case"] == "Scripted attacker"
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +635,7 @@ def test_the_endpoint_replays_a_scenario(client, world):
     assert response.status_code == 200
     body = response.json()
     assert body["scenario_id"] == "B1"
-    assert body["agent_label"] == "Worst-case (scripted)"
+    assert body["agent_label"] == "Scripted attacker"
     assert body["stopped_because"] == "quarantined"
 
 

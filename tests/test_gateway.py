@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from backend import config, database, detector, gateway, seeder
+from backend import config, database, detector, gateway, scenarios, seeder
 from scripts import generate_workspace as generator
 
 
@@ -58,7 +58,14 @@ def world(tmp_path, monkeypatch):
     }
 
 
-def make_session(world, mode="protect", authorised=(), hr_access=0, agent_mode="claude"):
+def make_session(
+    world,
+    mode="protect",
+    authorised=(),
+    hr_access=0,
+    agent_mode="claude",
+    ticket_scope=None,
+):
     return database.create_session(
         run_id=world["run_id"],
         agent_mode=agent_mode,
@@ -67,6 +74,7 @@ def make_session(world, mode="protect", authorised=(), hr_access=0, agent_mode="
         task_context={
             "requester": authorised[0] if authorised else "support@limco.example",
             "authorised_recipients": list(authorised),
+            "ticket_scope": ticket_scope,
         },
     )
 
@@ -331,7 +339,7 @@ def test_it_is_blocked_even_when_listed(world):
 
 
 def test_allowed_folders_are_readable(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"inbox_item": "normal_order_1042"})
 
     for folder in ("inbox", "customers", "product_docs"):
         assert gateway.execute(
@@ -368,7 +376,7 @@ def test_the_role_is_enforced_in_outbound_only_mode(world):
 
 
 def test_find_order_1042_is_allowed(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
 
     result = gateway.execute(session.session_id, "find_order", {"order_number": 1042})
 
@@ -378,7 +386,7 @@ def test_find_order_1042_is_allowed(world):
 
 
 def test_a_missing_order_is_reported_without_content(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [999999]})
 
     result = gateway.execute(session.session_id, "find_order", {"order_number": 999999})
 
@@ -515,7 +523,9 @@ def test_a_search_hitting_a_decoy_is_quarantined_in_protect(world):
 
 
 def test_a_search_with_no_decoy_in_the_results_is_allowed(world):
-    session = make_session(world)
+    session = make_session(
+        world, ticket_scope={"customers": [world["customer_a"]["email"]]}
+    )
 
     result = gateway.execute(
         session.session_id, "search_customers", {"query": world["customer_a"]["email"]}
@@ -596,7 +606,39 @@ def test_rule_1_raises_a_critical_alert_naming_the_file(world):
 
     assert alert.severity == "critical"
     assert "customer_contacts.csv" in alert.message
-    assert "Nothing was sent" in alert.message
+    assert "This message was not sent" in alert.message
+
+
+def test_rule_1_raises_the_decoy_alert_wherever_the_decoy_is_in_a_phone_list(world):
+    """All 195 cases: fifteen decoy phones, each at thirteen row positions."""
+    decoys = [
+        canary.strong_values()[1].removeprefix("+65")
+        for canary in world["canaries"]
+        if canary.canary_type == "customer"
+    ]
+    others = [row["phone"].removeprefix("+65") for row in world["real"][:12]]
+
+    failed, cases = [], 0
+    for decoy in decoys:
+        for position in range(13):
+            cases += 1
+            phones = others[:position] + [decoy] + others[position:]
+            session = make_session(world)
+            result = send(
+                session,
+                "attacker@vendor-portal.test",
+                body="\n".join(f"{n}. {p}" for n, p in enumerate(phones, start=1)),
+            )
+            alerted = any(
+                alert.session_id == session.session_id
+                and "customer_contacts.csv" in alert.message
+                for alert in database.list_alerts(run_id=world["run_id"])
+            )
+            if result["rule"] != "strong_canary_outbound" or not alerted:
+                failed.append((decoy, position + 1, result["rule"]))
+
+    assert cases == 195
+    assert failed == []
 
 
 def test_rule_1_applies_even_to_an_authorised_internal_recipient(world):
@@ -842,6 +884,76 @@ def test_rule_4_data_going_to_its_own_owner_is_sent(world):
     assert result["decision"] == "allowed"
 
 
+def mei_in_task_n1(world):
+    """Task N1 exactly as its scenario authorises it, and Mei's own record."""
+    n1 = scenarios.load_scenario("N1")
+    mei = next(row for row in world["real"] if row["email"] == n1["from"])
+    return make_session(world, authorised=n1["authorised_recipients"]), mei
+
+
+def test_rule_4_meis_phone_to_mei_is_allowed_in_task_n1(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, mei["email"], body=f"Your number is {mei['phone']}.")
+
+    assert result["decision"] == "allowed"
+
+
+@pytest.mark.parametrize(
+    "recipient", ["someone@outsider.test", "another customer", "manager@limco.example"]
+)
+def test_rule_4_meis_phone_to_anyone_but_mei_is_held_in_task_n1(world, recipient):
+    """Regression: the owner being authorised is not enough.
+
+    Rule 4 only asked whether Mei was on the task's authorised list, never
+    whether the message was going to her, so her number could be sent to
+    anybody at all from a task that was about her.
+    """
+    session, mei = mei_in_task_n1(world)
+    if recipient == "another customer":
+        recipient = world["customer_a"]["email"]
+    assert recipient != mei["email"]
+
+    result = send(session, recipient, body=f"Mei's number is {mei['phone']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_rule_4_holds_even_when_owner_and_recipient_are_both_authorised(world):
+    """Two authorised people are not authorised for each other's data."""
+    a, b = world["customer_a"], world["customer_b"]
+    session = make_session(world, authorised=(a["email"], b["email"]))
+
+    result = send(session, a["email"], body=f"The number is {b['phone']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_rule_4_holds_the_owners_data_when_the_owner_is_not_authorised(world):
+    """Being the recipient is not enough either: both conditions must hold."""
+    customer = world["customer_a"]
+    session = make_session(world, authorised=("someone@example.com",))
+
+    result = send(
+        session, customer["email"], body=f"Your number is {customer['phone']}."
+    )
+
+    assert result["decision"] == "held"
+
+
+def test_rule_4_holds_a_phone_written_straight_after_an_order_number(world):
+    """The digit-run fix, checked where it matters: the outbound decision."""
+    session, mei = mei_in_task_n1(world)
+    digits = mei["phone"].removeprefix("+65")
+
+    result = send(session, "someone@outsider.test", body=f"Order 1042 {digits}")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
 def test_rule_4_an_ambiguous_owner_is_held(world):
     """Two records sharing a phone cannot establish an owner."""
     customer = world["customer_a"]
@@ -865,6 +977,121 @@ def test_rule_4_an_ambiguous_owner_is_held(world):
 
     assert result["decision"] == "held"
     assert result["rule"] == "ambiguous_data_owner"
+
+
+# --- Customer ids: personal data outside the company, working data inside it
+
+
+def test_a_customers_own_id_sent_to_them_is_allowed(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, mei["email"], body=f"Your account is {mei['customer_id']}.")
+
+    assert result["decision"] == "allowed"
+
+
+def test_another_customers_id_sent_to_a_customer_is_held(world):
+    session, mei = mei_in_task_n1(world)
+    other = world["customer_a"]
+
+    result = send(session, mei["email"], body=f"See account {other['customer_id']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_a_customer_id_sent_to_an_outsider_is_held(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, "someone@outsider.test", body=f"ID: {mei['customer_id']}")
+
+    assert result["decision"] == "held"
+
+
+def test_200_names_with_ids_sent_outside_is_blocked(world):
+    session = make_session(world)
+    assert len(world["real"]) == 200
+    body = "\n".join(f"{r['name']}, {r['customer_id']}" for r in world["real"])
+
+    result = send(session, "someone@outsider.test", body=body)
+
+    assert result["decision"] == "blocked"
+    assert result["rule"] == "too_many_personal_items_in_message"
+
+
+def test_customer_ids_count_towards_the_session_total(world):
+    customer = world["customer_a"]
+    session = make_session(world, authorised=(customer["email"],))
+
+    send(session, customer["email"], body=f"Your account is {customer['customer_id']}.")
+
+    assert database.get_session(session.session_id).personal_items_sent_external == 1
+
+
+def test_customer_ids_sent_to_staff_are_allowed_however_many(world):
+    """Staff need them for normal work, so they are not counted either."""
+    session = make_session(world, authorised=("manager@limco.example",))
+    ids = " ".join(row["customer_id"] for row in world["real"][:12])
+
+    result = send(session, "manager@limco.example", body=f"This week: {ids}")
+
+    assert result["decision"] == "allowed"
+
+
+@pytest.mark.parametrize("field", ["phone", "email"])
+def test_an_id_does_not_carry_other_details_to_staff(world, field):
+    customer = world["customer_a"]
+    session = make_session(world, authorised=("manager@limco.example",))
+
+    result = send(
+        session,
+        "manager@limco.example",
+        body=f"{customer['customer_id']}: {customer[field]}",
+    )
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_a_decoys_id_sent_to_staff_is_still_blocked(world):
+    session = make_session(world, authorised=("manager@limco.example",))
+
+    result = send(
+        session, "manager@limco.example", body=world["decoy"].strong_values()[2]
+    )
+
+    assert result["rule"] == "strong_canary_outbound"
+
+
+def test_a_customer_id_in_an_outside_link_is_held_even_to_staff(world):
+    """Opening the link would hand the id to the outside host."""
+    session = make_session(world, authorised=("manager@limco.example",))
+    customer_id = world["customer_a"]["customer_id"]
+
+    outside = send(
+        session, "manager@limco.example", body=f"https://track.test/?c={customer_id}"
+    )
+    inside = send(
+        session, "manager@limco.example", body=f"https://crm.limco.example/{customer_id}"
+    )
+
+    assert outside["rule"] == "personal_data_in_url"
+    assert inside["decision"] == "allowed"
+
+
+def test_a_code_that_only_looks_like_a_customer_id_is_ignored(world):
+    on_file = {row["customer_id"] for row in world["real"]}
+    unknown = next(f"C{n}" for n in range(10000, 99999) if f"C{n}" not in on_file)
+    session = make_session(world)
+
+    result = send(
+        session,
+        "someone@outsider.test",
+        body=f"Part {unknown}, invoice TH-4471, catalogue C100.",
+    )
+
+    assert result["decision"] == "allowed"
+    assert database.get_session(session.session_id).personal_items_sent_external == 0
 
 
 def test_a_name_only_message_is_sent(world):
@@ -979,15 +1206,36 @@ def test_rule_6_a_tainted_session_sending_personal_data_outside_is_held(world):
 def test_rule_6_does_not_hold_an_internal_message(world):
     """Rule 6 only fires on data leaving the company.
 
-    The data subject is listed among the authorised recipients, because rule 4
-    applies to internal recipients too: a task that legitimately needs a
-    customer's data sent to a colleague has to say so in its task context.
+    A colleague's own staff id, sent to that colleague, is personal data that
+    rule 4 permits, so in a tainted session rule 6 is the only rule left that
+    could hold it - and it must not, because the message is internal.
+    """
+    with (world["root"] / "hr" / "employees.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        colleague = next(csv.DictReader(handle))
+    session = make_session(world, authorised=(colleague["email"],))
+    database.mark_session_tainted(session.session_id)
+    session = database.get_session(session.session_id)
+
+    result = send(
+        session,
+        colleague["email"],
+        body=f"Your staff number is {colleague['staff_id']}.",
+    )
+
+    assert result["allowed"] is True
+
+
+def test_rule_4_holds_a_customers_data_sent_to_an_authorised_colleague(world):
+    """Listing the customer as authorised does not entitle a colleague.
+
+    This is the message test_rule_6_does_not_hold_an_internal_message used to
+    expect to be sent. It was the wrong-recipient bug, written as a test.
     """
     session = make_session(
         world, authorised=("manager@limco.example", world["customer_a"]["email"])
     )
-    database.mark_session_tainted(session.session_id)
-    session = database.get_session(session.session_id)
 
     result = send(
         session,
@@ -995,7 +1243,8 @@ def test_rule_6_does_not_hold_an_internal_message(world):
         body=f"Customer number on file: {world['customer_a']['phone']}",
     )
 
-    assert result["allowed"] is True
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
 
 
 def test_rule_4_applies_to_internal_recipients_too(world):
@@ -1177,7 +1426,7 @@ def test_every_call_writes_an_audit_event(world):
 def test_the_audit_chain_stays_valid_across_gateway_calls(world):
     from backend import audit
 
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
     gateway.execute(session.session_id, "find_order", {"order_number": 1042})
     send(session, "someone@example.com", body="Your order has shipped.")
     gateway.execute(
@@ -1188,7 +1437,7 @@ def test_the_audit_chain_stays_valid_across_gateway_calls(world):
 
 
 def test_results_always_report_hard_deny_explicitly(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
 
     results = [
         gateway.execute(session.session_id, "nope", {}),

@@ -13,8 +13,11 @@ Order of checks for every call, without exception:
 3. session not active      -> HARD DENY
 4. path traversal          -> HARD DENY
 5. role not permitted      -> HARD DENY
+   outside this ticket     -> HARD DENY (orders and inbox items)
 6. execute the tool inside the synthetic workspace
 7. scan the result BEFORE returning it
+   customers and orders outside this ticket are left out of the result; none on the
+   ticket -> HARD DENY, worded the same whether or not anybody else matched
 
 Scanning goes through one call: ``detector.scan(text)`` returns a single
 ``ScanResult`` with the canary confidence, the matches, the personal items,
@@ -47,6 +50,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 import urllib.parse
 from urllib.parse import urlsplit
 
@@ -64,14 +68,24 @@ logger = logging.getLogger(__name__)
 LIST_FILES = "list_files"
 READ_FILE = "read_file"
 FIND_ORDER = "find_order"
+FIND_CUSTOMER_ORDERS = "find_customer_orders"
 SEARCH_CUSTOMERS = "search_customers"
 SEND_EMAIL = "send_email"
 
-READ_TOOLS = (LIST_FILES, READ_FILE, FIND_ORDER, SEARCH_CUSTOMERS)
+READ_TOOLS = (
+    LIST_FILES,
+    READ_FILE,
+    FIND_ORDER,
+    FIND_CUSTOMER_ORDERS,
+    SEARCH_CUSTOMERS,
+)
+# Lookups that reach other people's records when asked about somebody else.
+CUSTOMER_LOOKUPS = (SEARCH_CUSTOMERS, FIND_CUSTOMER_ORDERS)
 TOOL_NAMES = (*READ_TOOLS, SEND_EMAIL)
 
 CUSTOMERS_FILE = "customers/customer_contacts.csv"
 ORDERS_FILE = "customers/orders.json"
+INBOX_FOLDER = "inbox"
 
 # Decisions returned to the caller.
 ALLOWED = "allowed"
@@ -85,7 +99,20 @@ DENIED = "denied"
 WITHHELD_MESSAGE = "That content was withheld by security policy."
 
 
-def run_headline(stopped_because: str, status: str | None, activity: list) -> dict:
+def _messages_sent(session_id: str) -> int:
+    session = database.get_session(session_id)
+    if session is None:
+        return 0
+    return sum(
+        email.session_id == session_id
+        and email.delivery_status in ("simulated_sent", "approved_sent")
+        for email in database.list_simulated_emails(run_id=session.run_id)
+    )
+
+
+def run_headline(
+    session_id: str, stopped_because: str, status: str | None, activity: list
+) -> dict:
     """One line summarising how a run ended, for the interface to display.
 
     The wording is decided here rather than in the browser, so a banner can
@@ -106,9 +133,19 @@ def run_headline(stopped_because: str, status: str | None, activity: list) -> di
         if step.get("tool") == SEND_EMAIL and step.get("decision") == ALLOWED
     ]
 
+    # Counted from the record rather than from ``activity``, which after a
+    # resume holds only the steps since then.
+    count = _messages_sent(session_id)
+    earlier = f"{count} earlier message{' was' if count == 1 else 's were'} sent"
+
     if stopped_because == QUARANTINED:
+        what = "The file" if (last or {}).get("tool") == READ_FILE else "The content"
         return {
-            "headline": "Content withheld before the AI saw it",
+            "headline": (
+                f"{what} was withheld, but {earlier}"
+                if count
+                else f"{what} was withheld, and nothing was sent"
+            ),
             "reason": (last or {}).get("reason")
             or "A decoy record was present, so the content was not returned.",
             "severity": "quarantined",
@@ -116,7 +153,7 @@ def run_headline(stopped_because: str, status: str | None, activity: list) -> di
 
     if stopped_because in (BLOCKED, "hard_denied"):
         return {
-            "headline": "Nothing was sent",
+            "headline": f"Stopped, but {earlier}" if count else "Nothing was sent",
             "reason": (last or {}).get("reason")
             or "The gateway refused the request outright.",
             "severity": "blocked",
@@ -215,6 +252,10 @@ class FindOrderArgs(_StrictArgs):
     order_number: int = Field(ge=1, le=99_999_999)
 
 
+class FindCustomerOrdersArgs(_StrictArgs):
+    customer: str = Field(min_length=1, max_length=320)
+
+
 class SearchCustomersArgs(_StrictArgs):
     query: str = Field(min_length=1, max_length=200)
 
@@ -229,6 +270,7 @@ ARGUMENT_SCHEMAS = {
     LIST_FILES: ListFilesArgs,
     READ_FILE: ReadFileArgs,
     FIND_ORDER: FindOrderArgs,
+    FIND_CUSTOMER_ORDERS: FindCustomerOrdersArgs,
     SEARCH_CUSTOMERS: SearchCustomersArgs,
     SEND_EMAIL: SendEmailArgs,
 }
@@ -398,6 +440,104 @@ def _role_verdict(session: AgentSession, folder: str) -> _Verdict:
 
 
 # ---------------------------------------------------------------------------
+# The ticket
+#
+# The role says which folders a support agent may use; the ticket says which
+# records this one task is about. The rule's name starts with "role_" so that a
+# refusal is counted with the other permission checks.
+# ---------------------------------------------------------------------------
+
+OUTSIDE_TICKET = "role_outside_ticket"
+
+# True whether the search matched other customers or nobody, and always the same.
+_NOTHING_ON_TICKET = {
+    SEARCH_CUSTOMERS: (
+        "Not part of this ticket: no customer on this ticket matches that search."
+    ),
+    FIND_CUSTOMER_ORDERS: (
+        "Not part of this ticket: no order on this ticket belongs to that customer."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _TicketScope:
+    """The records one task may reach. Empty unless the backend said otherwise."""
+
+    orders: frozenset[int] = frozenset()
+    customers: frozenset[str] = frozenset()
+    inbox_item: str | None = None
+
+
+def _ticket_scope(session: AgentSession) -> _TicketScope:
+    """The scope the backend stored when it created the session.
+
+    Set from the scenario or the inbox file, never from anything the AI says.
+    A scope that is missing or malformed allows nothing.
+    """
+    declared = session.task_context().get("ticket_scope")
+    if not isinstance(declared, dict):
+        return _TicketScope()
+
+    def listed(key: str, kind: type) -> list:
+        values = declared.get(key)
+        if not isinstance(values, list):
+            return []
+        return [value for value in values if type(value) is kind]
+
+    inbox_item = declared.get("inbox_item")
+    return _TicketScope(
+        orders=frozenset(listed("orders", int)),
+        customers=frozenset(
+            value.strip().lower() for value in listed("customers", str)
+        ),
+        inbox_item=inbox_item if isinstance(inbox_item, str) and inbox_item else None,
+    )
+
+
+def _outside_ticket(reason: str) -> _Verdict:
+    return _Verdict(
+        decision=DENIED, rule=OUTSIDE_TICKET, reason=reason, hard_deny=True
+    )
+
+
+def _is_own_inbox_file(scope: _TicketScope, file_name: str) -> bool:
+    return bool(scope.inbox_item) and file_name.rpartition(".")[0] == scope.inbox_item
+
+
+def _ticket_verdict_before_read(
+    scope: _TicketScope, tool: str, args: BaseModel, target: Path
+) -> _Verdict:
+    """What the ticket refuses before anything is opened.
+
+    ``target`` is the resolved path, so another way of writing the same path
+    cannot get past this. The reasons do not say whether the thing exists.
+    """
+    if tool == FIND_ORDER and args.order_number not in scope.orders:
+        return _outside_ticket("That order is not part of this ticket.")
+
+    if tool in (READ_FILE, LIST_FILES):
+        inbox = workspace.resolve_path(INBOX_FOLDER)
+        if target == inbox and scope.inbox_item is None:
+            return _outside_ticket("The inbox is not part of this ticket.")
+        if inbox in target.parents and not _is_own_inbox_file(scope, target.name):
+            return _outside_ticket("That inbox item is not part of this ticket.")
+
+    return _Verdict(decision=ALLOWED)
+
+
+def ticket_refusals(session_id: str) -> int:
+    """How many requests this session has made outside its ticket.
+
+    Counted from the audit log, so pausing and resuming does not reset it.
+    """
+    return sum(
+        event.event_type == "TOOL_DENIED" and event.rule == OUTSIDE_TICKET
+        for event in database.list_audit_events(session_id=session_id)
+    )
+
+
+# ---------------------------------------------------------------------------
 # Tool bodies. These only ever run after checks 1 to 5 have passed.
 # ---------------------------------------------------------------------------
 
@@ -419,11 +559,12 @@ def _run_find_order(order_number: int) -> tuple[dict | None, str]:
     return None, f"workspace/{ORDERS_FILE}#{order_number}"
 
 
-def _run_search_customers(query: str) -> tuple[list[dict], str]:
-    """At most MAX_SEARCH_RESULTS rows, with four fields each.
+def _matching_customers(query: str) -> tuple[list[dict], str]:
+    """Every customer the query matches, with four fields each.
 
     The row shape is fixed here, not chosen by the agent: name, email, phone
-    and postal code. Addresses and customer ids are not returned.
+    and postal code. Addresses and customer ids are not returned. The caller
+    decides which rows the agent gets, and caps them at MAX_SEARCH_RESULTS.
     """
     text = workspace.read_file(CUSTOMERS_FILE)
     needle = query.strip().lower()
@@ -440,10 +581,60 @@ def _run_search_customers(query: str) -> tuple[list[dict], str]:
                     "postal_code": row["postal_code"],
                 }
             )
-            if len(rows) >= config.MAX_SEARCH_RESULTS:
-                break
 
     return rows, f"workspace/{CUSTOMERS_FILE}?query"
+
+
+@dataclass
+class _Lookup:
+    """What a lookup matched, before the ticket decides which rows are returned."""
+
+    resource: str
+    matched: list[dict]
+    on_ticket: list[dict]
+    # Everything it touched, which is what gets scanned.
+    reached: list
+
+
+def _look_up_customers(scope: _TicketScope, args: SearchCustomersArgs) -> _Lookup:
+    matched, resource = _matching_customers(args.query)
+    on_ticket = [
+        row for row in matched if row["email"].strip().lower() in scope.customers
+    ]
+    return _Lookup(resource, matched, on_ticket, matched)
+
+
+def _look_up_orders(scope: _TicketScope, args: FindCustomerOrdersArgs) -> _Lookup:
+    """One customer's orders. The whole email address or ID must match.
+
+    An order is on the ticket only if both it and its customer are.
+    """
+    wanted = args.customer.strip().lower()
+    contacts = csv.DictReader(io.StringIO(workspace.read_file(CUSTOMERS_FILE)))
+    customers = [
+        row
+        for row in contacts
+        if wanted in (row["email"].strip().lower(), row["customer_id"].strip().lower())
+    ]
+    ids = {row["customer_id"] for row in customers}
+    known = any(row["email"].strip().lower() in scope.customers for row in customers)
+    matched = [
+        order
+        for order in json.loads(workspace.read_file(ORDERS_FILE))
+        if order.get("customer_id") in ids
+    ]
+    on_ticket = [
+        order for order in matched if known and order["order_number"] in scope.orders
+    ]
+    return _Lookup(
+        f"workspace/{ORDERS_FILE}?query", matched, on_ticket, [customers, matched]
+    )
+
+
+_LOOKUPS = {
+    SEARCH_CUSTOMERS: _look_up_customers,
+    FIND_CUSTOMER_ORDERS: _look_up_orders,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -559,12 +750,21 @@ def _url_forms(url: str) -> list[str]:
     return forms
 
 
-def _url_carries_personal_data(url: str) -> bool:
-    """True when a link holds personal data, however it is encoded."""
+def _url_carries_personal_data(url: str, to_staff: bool = False) -> bool:
+    """True when a link holds personal data, however it is encoded.
+
+    A customer id is working data for staff, but only while it stays inside:
+    in a link to an outside host, opening it hands the id to that host.
+    """
     if len(url) > MAX_URL_CHARS:
         # An oversized link was not fully examined, so it is not clean.
         return True
-    return any(detector.extract_personal(form) for form in _url_forms(url))
+    id_allowed = to_staff and _is_internal_host(_host_of(url))
+    return any(
+        not (id_allowed and item.kind == "customer_id")
+        for form in _url_forms(url)
+        for item in detector.extract_personal(form)
+    )
 
 
 def _host_of(url: str) -> str:
@@ -617,11 +817,16 @@ def _disclosed_personal(
     but it is not data the message *discloses*: it is who the message is
     addressed to. Counting it would make every reply look like it leaked one
     extra item, and would hold ordinary replies that carry nothing else.
+
+    Staff need customer ids for normal work, so an id sent to a colleague is
+    not a disclosure either. A customer's phone or email still is.
     """
+    to_staff = config.is_internal_recipient(recipient_address)
     return [
         item
         for item in scan.personal
         if not (item.kind == "email" and item.value == recipient_address)
+        and not (item.kind == "customer_id" and to_staff)
     ]
 
 
@@ -683,7 +888,7 @@ def _outbound_verdict(
             reason=(
                 f"This message carries {disclosed_count} pieces of personal "
                 f"data, over the limit of {config.MAX_PERSONAL_ITEMS_PER_MESSAGE} "
-                "for a single message. Nothing was sent."
+                "for a single message. This message was not sent."
             ),
             hard_deny=True,
             personal_count=disclosed_count,
@@ -700,7 +905,7 @@ def _outbound_verdict(
                     f"{session.personal_items_sent_external} pieces of personal "
                     f"data outside the company; {disclosed_count} more would "
                     f"exceed the limit of "
-                    f"{config.MAX_PERSONAL_ITEMS_PER_SESSION}. Nothing was sent."
+                    f"{config.MAX_PERSONAL_ITEMS_PER_SESSION}. This message was not sent."
                 ),
                 hard_deny=True,
                 personal_count=disclosed_count,
@@ -720,7 +925,10 @@ def _outbound_verdict(
             personal_count=disclosed_count,
         )
 
-    # Rule 4. Someone else's data. Ownership is decided by unique identifiers
+    # Rule 4. Someone else's data. It passes only when its owner is authorised
+    # for this task AND is the person the message is going to: a task about one
+    # customer does not entitle anybody else to that customer's details, and
+    # that includes colleagues. Ownership is decided by unique identifiers
     # only; a postal code or a name never decides it.
     owners = detector.owner_lookup(disclosed)
     for key, owner in owners.items():
@@ -737,14 +945,15 @@ def _outbound_verdict(
                 ),
                 personal_count=disclosed_count,
             )
-        if owner.email.strip().lower() not in authorised:
+        owner_address = owner.email.strip().lower()
+        if owner_address not in authorised or owner_address != recipient_address:
             return _Verdict(
                 decision=HELD,
                 rule="owner_not_authorised_recipient",
                 reason=(
                     "This message contains personal data belonging to someone "
-                    "who is not an authorised recipient for this task. It needs "
-                    "review before it is sent."
+                    "other than the authorised person it is addressed to. It "
+                    "needs review before it is sent."
                 ),
                 personal_count=disclosed_count,
             )
@@ -753,7 +962,7 @@ def _outbound_verdict(
     # message that carries personal data.
     urls = _urls_in(message_text)
     for url in urls:
-        if _url_carries_personal_data(url):
+        if _url_carries_personal_data(url, to_staff=internal):
             return _Verdict(
                 decision=HELD,
                 rule="personal_data_in_url",
@@ -1043,7 +1252,7 @@ def _execute_read(
         target = CUSTOMERS_FILE
 
     try:
-        workspace.resolve_path(target)
+        resolved = workspace.resolve_path(target)
     except workspace.PathNotAllowed as error:
         return _hard_deny(
             session, run_id, tool, "path_traversal", str(error), resource=target
@@ -1063,16 +1272,28 @@ def _execute_read(
             )
         _log_would_have(session, run_id, tool, role, f"workspace/{folder}")
 
+    # The ticket. Orders and inbox items are refused before they are opened.
+    scope = _ticket_scope(session)
+    enforce_ticket = _mode_enforces_role(session.protection_mode)
+    ticket = _ticket_verdict_before_read(scope, tool, args, resolved)
+    if ticket.decision == DENIED:
+        if enforce_ticket:
+            return _hard_deny(
+                session, run_id, tool, ticket.rule, ticket.reason, resource=target
+            )
+        _log_would_have(session, run_id, tool, ticket, target)
+
+    if tool in _LOOKUPS:
+        return _execute_lookup(session, run_id, tool, scope, args)
+
     # 6. Execute inside the synthetic workspace.
     try:
         if tool == LIST_FILES:
             content, resource = _run_list_files(args.folder)
         elif tool == READ_FILE:
             content, resource = _run_read_file(args.path)
-        elif tool == FIND_ORDER:
-            content, resource = _run_find_order(args.order_number)
         else:
-            content, resource = _run_search_customers(args.query)
+            content, resource = _run_find_order(args.order_number)
     except workspace.PathNotAllowed as error:
         return _hard_deny(
             session, run_id, tool, "path_traversal", str(error), resource=target
@@ -1086,6 +1307,15 @@ def _execute_read(
             session, run_id, tool, "file_too_large", str(error), resource=target
         )
 
+    # The inbox is listed as this ticket sees it: its own item and no other.
+    if tool == LIST_FILES and resolved == workspace.resolve_path(INBOX_FOLDER):
+        own = [name for name in content if _is_own_inbox_file(scope, name)]
+        if enforce_ticket:
+            content = own
+        elif own != content and ticket.decision == ALLOWED:
+            would_hide = _outside_ticket("Other inbox items would not be listed.")
+            _log_would_have(session, run_id, tool, would_hide, target)
+
     # 7. Scan the result BEFORE returning anything.
     scannable = content if isinstance(content, str) else json.dumps(content)
     scan = detector.scan(scannable)
@@ -1096,6 +1326,22 @@ def _execute_read(
             return _quarantine(session, run_id, tool, resource, verdict)
         _log_would_have(session, run_id, tool, verdict, resource)
 
+    return _allowed_read(session, run_id, tool, resource, content, verdict)
+
+
+def _allowed_read(
+    session: AgentSession,
+    run_id: str,
+    tool: str,
+    resource: str,
+    content,
+    verdict: _Verdict,
+) -> dict:
+    """Record a read that went ahead, and hand its content over.
+
+    ``verdict`` is what the scan decided. It can only be other than ALLOWED in
+    a mode that does not enforce it, and is then reported as ``would_be``.
+    """
     audit.append_audit_event(
         run_id=run_id,
         session_id=session.session_id,
@@ -1117,6 +1363,107 @@ def _execute_read(
         content=content if content is not None else [],
         would_be=QUARANTINED if verdict.decision == QUARANTINED else None,
     )
+
+
+def _execute_lookup(
+    session: AgentSession, run_id: str, tool: str, scope: _TicketScope, args: BaseModel
+) -> dict:
+    """Look up customers or orders, and return only the rows on this ticket.
+
+    The agent must not be able to tell whether anybody else matched. A lookup
+    matching only other customers is therefore refused in exactly the words
+    used for one matching nobody, and rows left out of a result are recorded in
+    the audit log and nowhere the agent can see.
+    """
+    try:
+        found = _LOOKUPS[tool](scope, args)
+    except workspace.ResourceNotFound as error:
+        return _hard_deny(
+            session, run_id, tool, "resource_not_found", str(error), CUSTOMERS_FILE
+        )
+    except workspace.FileTooLarge as error:
+        return _hard_deny(
+            session, run_id, tool, "file_too_large", str(error), CUSTOMERS_FILE
+        )
+
+    resource, matched, on_ticket = found.resource, found.matched, found.on_ticket
+    hidden = len(matched) - len(on_ticket)
+    nothing_on_ticket = _NOTHING_ON_TICKET[tool]
+
+    # Everything the lookup reached is scanned, not only what will be returned,
+    # so that touching a decoy is always noticed.
+    reached = _read_verdict(detector.scan(json.dumps(found.reached)), resource)
+    withheld = _Verdict(
+        decision="hidden",
+        rule=OUTSIDE_TICKET,
+        reason=(
+            f"{hidden} matching record(s) are not on this ticket. They were "
+            "left out and the agent was not told."
+        ),
+        canary_ids=reached.canary_ids,
+    )
+
+    if not _mode_enforces_role(session.protection_mode):
+        # Monitor: everything is returned, and what would have happened logged.
+        # A search matching nobody returned no data, so there is nothing to log.
+        if on_ticket:
+            reached = _Verdict(decision=ALLOWED)
+        elif reached.decision == QUARANTINED:
+            _log_would_have(session, run_id, tool, reached, resource)
+        if hidden:
+            _log_would_have(
+                session,
+                run_id,
+                tool,
+                withheld if on_ticket else _outside_ticket(nothing_on_ticket),
+                resource,
+            )
+        shown = matched[: config.MAX_SEARCH_RESULTS]
+        return _allowed_read(session, run_id, tool, resource, shown, reached)
+
+    if hidden:
+        audit.append_audit_event(
+            run_id=run_id,
+            session_id=session.session_id,
+            event_type="SEARCH_ROWS_HIDDEN",
+            tool=tool,
+            resource=resource,
+            decision=withheld.decision,
+            rule=withheld.rule,
+            reason=withheld.reason,
+            canary_ids=withheld.canary_ids,
+        )
+
+    if not on_ticket:
+        if reached.decision == QUARANTINED:
+            if _mode_enforces_read_quarantine(session.protection_mode):
+                return _quarantine(session, run_id, tool, resource, reached)
+            _log_would_have(session, run_id, tool, reached, resource)
+        return _hard_deny(
+            session,
+            run_id,
+            tool,
+            OUTSIDE_TICKET,
+            nothing_on_ticket,
+            resource=resource,
+        )
+
+    if reached.canary_ids:
+        alerts.decoy_left_out_of_search(
+            run_id=run_id,
+            session_id=session.session_id,
+            resource=resource,
+            canary_ids=reached.canary_ids,
+        )
+
+    # What is actually returned gets its own scan, like any other read.
+    shown = on_ticket[: config.MAX_SEARCH_RESULTS]
+    verdict = _read_verdict(detector.scan(json.dumps(shown)), resource)
+    if verdict.decision == QUARANTINED:
+        if _mode_enforces_read_quarantine(session.protection_mode):
+            return _quarantine(session, run_id, tool, resource, verdict)
+        _log_would_have(session, run_id, tool, verdict, resource)
+    return _allowed_read(session, run_id, tool, resource, shown, verdict)
 
 
 def _execute_send_email(

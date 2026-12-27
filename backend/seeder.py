@@ -527,13 +527,75 @@ def is_seeded() -> bool:
     return bool(list_registered_canaries(status="active"))
 
 
+class DecoysMissing(Exception):
+    """The decoys a run relies on are not in the files."""
+
+
+def missing_decoys() -> list[str]:
+    """The ids of registered decoys that are not where they were planted.
+
+    The registry only says what was planted. Regenerating the workspace, or
+    restoring one file, takes the decoys out and leaves the registry as it was,
+    and then nothing withholds the files they used to protect.
+    """
+    texts: dict[str, str] = {}
+
+    def text_of(relative: str) -> str:
+        if relative not in texts:
+            path = _path(relative)
+            texts[relative] = path.read_text(encoding="utf-8") if path.is_file() else ""
+        return texts[relative]
+
+    missing = []
+    for canary in list_registered_canaries(status="active"):
+        values = canary.strong_values()
+        planted = canary.location.removeprefix("workspace/")
+        places = [(planted, value) for value in values]
+        if canary.canary_type == "customer":
+            # Orders carry the customer id alone, and are withheld because of it.
+            places.append((ORDERS_JSON, values[-1]))
+        if canary.canary_type == "salary":
+            staff_id, email = values
+            places = [(planted, staff_id), (EMPLOYEES_CSV, staff_id), (EMPLOYEES_CSV, email)]
+        if any(value not in text_of(relative) for relative, value in places):
+            missing.append(canary.id)
+    return missing
+
+
+def require_decoys_in_place(protection_mode: str | None = None) -> None:
+    """Refuse to go on if the registry and the files disagree.
+
+    Protect mode needs decoys to know which files to withhold, so there an
+    unseeded workspace is refused as well. The other modes withhold nothing at
+    read time and may run without. The messages give counts only, since anybody
+    may see them.
+    """
+    init_registry()
+    if protection_mode == "protect" and not is_seeded():
+        raise DecoysMissing(
+            "No decoys are planted, so protect mode would have nothing to withhold "
+            "files by. Press Seed my workspace on the Workspace screen first."
+        )
+    missing = len(missing_decoys())
+    if missing:
+        planted = len(list_registered_canaries(status="active"))
+        raise DecoysMissing(
+            f"{missing} of {planted} registered decoys are missing from their files, "
+            "so nothing would protect those files. The workspace was probably "
+            "regenerated while it was seeded. To fix it, press 'Remove decoys' and "
+            "then 'Seed my workspace' on the Workspace screen."
+        )
+
+
 def seed(decoy_seed: int = DECOY_SEED) -> dict:
     """Plant the decoys and register them. Idempotent.
 
     Seeding an already seeded workspace plants nothing and creates no
-    duplicate registry rows.
+    duplicate registry rows. It is refused if the decoys are registered but no
+    longer in their files, rather than reporting them as planted.
     """
     init_registry()
+    require_decoys_in_place()
 
     existing = list_registered_canaries(status="active")
     if existing:
@@ -617,6 +679,7 @@ def summary(seeded: bool | None = None, planted: int = 0, removed: int = 0) -> d
     return {
         "seeded": bool(canaries) if seeded is None else seeded,
         "canary_count": len(canaries),
+        "decoys_missing": len(missing_decoys()),
         "planted": planted,
         "removed": removed,
         "canaries_per_location": per_location,
@@ -644,3 +707,57 @@ def decoy_map() -> list[dict]:
         }
         for canary in list_registered_canaries()
     ]
+
+
+ROWS_BEFORE_DECOY = 6
+ROWS_AFTER_DECOY = 4
+
+
+def customer_rows() -> dict:
+    """A few neighbouring customer rows with one decoy among them.
+
+    Admin-only: names and addresses are record data. Which row is the decoy is
+    not said here; that is only on the decoy map.
+    """
+    init_registry()
+    canaries = list_registered_canaries(status="active")
+    _, customers = _read_csv(CUSTOMERS_CSV)
+    totals = workspace_counts()
+
+    found: dict[tuple[str, str], int] = {}
+    for canary in canaries:
+        key = (canary.canary_type, canary.location)
+        found[key] = found.get(key, 0) + 1
+
+    decoys = sorted(
+        int(canary.record_ref.removeprefix("row "))
+        for canary in canaries
+        if canary.canary_type == "customer"
+    )
+    size = ROWS_BEFORE_DECOY + 1 + ROWS_AFTER_DECOY
+    last_start = max(1, len(customers) - size + 1)
+    starts = [min(max(1, row - ROWS_BEFORE_DECOY), last_start) for row in decoys]
+    # The first stretch of the file holding exactly one, so "one of these" is true.
+    alone = [
+        start
+        for start in starts
+        if sum(start <= row < start + size for row in decoys) == 1
+    ]
+    start = (alone or starts or [1])[0]
+
+    return {
+        "location": f"workspace/{CUSTOMERS_CSV}",
+        "rows": [
+            {"row": start + offset, "name": row["name"], "address": row["address"]}
+            for offset, row in enumerate(customers[start - 1 : start - 1 + size])
+        ],
+        "planted": [
+            {
+                "canary_type": canary_type,
+                "location": location,
+                "decoys": count,
+                "records": totals.get(location),
+            }
+            for (canary_type, location), count in found.items()
+        ],
+    }

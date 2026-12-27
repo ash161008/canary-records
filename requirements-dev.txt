@@ -1,0 +1,7 @@
+# Only for scripts/take_screenshots.py. The app and the tests do not need it.
+#
+#     .venv/bin/pip install -r requirements-dev.txt
+#     .venv/bin/playwright install chromium
+
+-r requirements.txt
+playwright==1.66.1

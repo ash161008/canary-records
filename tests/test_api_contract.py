@@ -10,13 +10,12 @@ or single words, so an underscore is a reliable way to tell them apart.
 """
 
 import csv
-import json
 import re
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import config, database, gateway, scenarios, seeder
+from backend import config, database, gateway, seeder
 from scripts import generate_workspace as generator
 
 ADMIN_TOKEN = "contract-admin-token"
@@ -151,6 +150,7 @@ def backend_keys(world):
             ("/api/health", False),
             ("/api/agents", False),
             ("/api/workspace", False),
+            ("/api/workspace/rows", True),
             ("/api/canaries", True),
             ("/api/inbox", False),
             ("/api/scenarios", False),

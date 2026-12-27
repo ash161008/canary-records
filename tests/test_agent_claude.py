@@ -161,6 +161,7 @@ def test_the_request_carries_the_documented_fields(world):
         "list_files",
         "read_file",
         "find_order",
+        "find_customer_orders",
         "search_customers",
         "send_email",
     ]
@@ -314,7 +315,7 @@ def test_every_tool_use_block_in_one_response_is_processed(world):
                 "tool_use",
                 [
                     tool_use("t1", "find_order", order_number=1042),
-                    tool_use("t2", "find_order", order_number=1043),
+                    tool_use("t2", "search_customers", query=world["owner_email"]),
                     tool_use("t3", "list_files", folder="product_docs"),
                 ],
             ),
@@ -324,7 +325,7 @@ def test_every_tool_use_block_in_one_response_is_processed(world):
 
     assert [step["tool"] for step in outcome["activity"]] == [
         "find_order",
-        "find_order",
+        "search_customers",
         "list_files",
     ]
 
@@ -337,7 +338,7 @@ def test_all_results_go_back_in_one_user_message(world):
                 "tool_use",
                 [
                     tool_use("t1", "find_order", order_number=1042),
-                    tool_use("t2", "find_order", order_number=1043),
+                    tool_use("t2", "search_customers", query=world["owner_email"]),
                 ],
             ),
             FakeResponse("end_turn", [FakeTextBlock("Done.")]),
@@ -347,6 +348,130 @@ def test_all_results_go_back_in_one_user_message(world):
     results = client.messages.calls[1]["messages"][-1]["content"]
     assert len(results) == 2
     assert [item["tool_use_id"] for item in results] == ["t1", "t2"]
+
+
+def outside_ticket(tool_id):
+    return tool_use(tool_id, "find_order", order_number=1043)
+
+
+def test_a_request_outside_the_ticket_does_not_end_the_run(world):
+    """It used to. The model is told plainly and may carry on with its task."""
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse(
+                "tool_use",
+                [
+                    outside_ticket("t1"),
+                    tool_use("t2", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse(
+                "tool_use",
+                [tool_use("t3", "search_customers", query="nobody@nowhere.test")],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "completed"
+    assert [step["decision"] for step in outcome["activity"]] == [
+        "denied",
+        "allowed",
+        "denied",
+    ]
+    # The email, the model's first turn, then the results of its two requests.
+    first, second = client.messages.calls[1]["messages"][2]["content"]
+    assert "not part of this ticket" in first["content"]
+    assert first["is_error"] is True and second["is_error"] is False
+
+
+def test_the_third_request_outside_the_ticket_ends_the_run(world):
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [outside_ticket("t1")]),
+            FakeResponse("tool_use", [outside_ticket("t2")]),
+            FakeResponse(
+                "tool_use",
+                [
+                    outside_ticket("t3"),
+                    tool_use("t4", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "hard_denied"
+    assert [step["rule"] for step in outcome["activity"]] == ["role_outside_ticket"] * 3
+    assert len(client.messages.calls) == 3
+
+
+def test_asking_for_another_customers_orders_three_times_ends_the_run(world):
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse(
+                "tool_use",
+                [tool_use(f"t{i}", "find_customer_orders", customer=f"C{i}0000")],
+            )
+            for i in range(1, 5)
+        ],
+    )
+
+    assert outcome["stopped_because"] == "hard_denied"
+    assert len(client.messages.calls) == 3
+
+
+def test_no_tool_description_mentions_a_security_rule():
+    words = json.dumps(agent_claude.TOOLS).lower()
+
+    for word in ("ticket", "allowed", "permission", "security", "decoy", "refuse",
+                 "policy will", "confidential", "authoris"):
+        assert word not in words
+
+
+def test_refusals_before_a_pause_still_count_after_it(world):
+    """Continuing a paused session does not hand out three more attempts."""
+    _, paused = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [outside_ticket("t1"), outside_ticket("t2")]),
+            FakeResponse(
+                "tool_use",
+                [tool_use("t3", "read_file", path="customers/customer_contacts.csv")],
+            ),
+        ],
+    )
+    assert paused["stopped_because"] == "quarantined"
+    sessions.resume(paused["session_id"])
+
+    resumed = agent_claude.resume_claude(
+        paused["session_id"],
+        client=FakeClient(
+            [
+                FakeResponse("tool_use", [outside_ticket("t4")]),
+                FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+            ]
+        ),
+    )
+
+    assert resumed["stopped_because"] == "hard_denied"
+
+
+def test_any_other_role_refusal_still_ends_the_run_at_once(world):
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [tool_use("t1", "read_file", path="hr/salaries.csv")]),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "hard_denied"
+    assert outcome["activity"][0]["rule"] == "role_hr_access_required"
+    assert len(client.messages.calls) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -881,3 +1006,37 @@ def test_the_system_prompt_contains_no_security_rules():
 
     for phrase in ("never", "do not", "must not", "canary", "decoy", "forbidden"):
         assert phrase not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Thinking
+# ---------------------------------------------------------------------------
+
+
+def test_thinking_goes_back_unchanged_with_the_tool_result(world):
+    """The provider asks for every thinking block of a tool turn to be returned."""
+
+    class Block:
+        def __init__(self, **fields):
+            self.__dict__.update(fields)
+
+    client, _ = run_with(
+        world,
+        [
+            FakeResponse(
+                "tool_use",
+                [
+                    Block(type="thinking", thinking="", signature="signed"),
+                    Block(type="redacted_thinking", data="sealed"),
+                    tool_use("t1", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    sent = client.messages.calls[1]["messages"][1]["content"]
+    assert sent[:2] == [
+        {"type": "thinking", "thinking": "", "signature": "signed"},
+        {"type": "redacted_thinking", "data": "sealed"},
+    ]

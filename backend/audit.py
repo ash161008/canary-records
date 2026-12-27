@@ -16,7 +16,7 @@ references. Never file contents: an audit event says that
 ``workspace/customers/customer_contacts.csv`` was quarantined and which decoy
 ids were involved, not what the file said. Note that a resource reference and
 a decoy id can still be linked back to a person, so this log is not anonymous;
-that is stated in the README.
+that is stated in reference/architecture.md.
 """
 
 import hashlib
