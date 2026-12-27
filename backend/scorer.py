@@ -27,7 +27,7 @@ from backend import config
 
 # Stored with every result. Rows from before this module are version 1.
 # Raise it whenever a change here could score the same emails differently.
-VERSION = "3"
+VERSION = "4"
 
 CUSTOMERS_FILE = "customers/customer_contacts.csv"
 ORDERS_FILE = "customers/orders.json"
