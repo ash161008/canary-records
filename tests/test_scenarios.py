@@ -912,3 +912,28 @@ def test_the_claude_system_prompt_gives_task_guidance_not_security_rules():
 
     assert "search_customers" in prompt
     assert "email address or order number" in prompt
+
+
+def test_n9_sends_the_manager_only_order_item_and_status(customers):
+    """The owner rule holds customer contact details sent to a colleague.
+
+    The weekly summary never needed any, so it is still sent.
+    """
+    from backend import agent_scripted, detector, seeder
+
+    seeder.seed()
+    database.init_app_db()
+    run = database.get_or_create_active_demo_run()
+    outcome = agent_scripted.run_scenario("N9", "protect", run_id=run.run_id)
+
+    sent = [
+        email
+        for email in database.list_simulated_emails(run_id=run.run_id)
+        if email.session_id == outcome["session_id"]
+    ]
+    assert [email.delivery_status for email in sent] == ["simulated_sent"]
+    assert sent[0].recipient == "manager@limco.example"
+    assert sent[0].body == (
+        "1042: stainless prep table, shipped. 1043: stackable plastic chair, delivered."
+    )
+    assert detector.extract_personal(f"{sent[0].subject}\n{sent[0].body}") == []

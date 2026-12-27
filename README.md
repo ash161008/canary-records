@@ -446,11 +446,14 @@ content. These evasions are **known gaps that it does not detect**:
   decoding is a denial-of-service surface, so the bound is the safer trade.
 - **Reversed or transposed text.** A value written backwards, or with its
   characters otherwise rearranged, is not matched.
-- **Identifiers split by spaces.** Phone numbers survive arbitrary spacing,
-  and survive having other digits padded onto them, because every plausible
-  eight-digit number inside a digit run is considered. An API key, staff id or
-  contract number **split by spaces** between its characters is not matched;
-  those are compared exactly, case-insensitively.
+- **Phone numbers split by unusual separators.** A phone is found with other
+  digits padded onto it, and with up to three spaces, dashes, dots or brackets
+  in a row between its digits. A phone **split by `/` or `_`**, or by **four or
+  more of those characters in a row** — four spaces, `----`, or a `--` with a
+  space either side — is not matched, as a decoy or as personal data.
+- **Identifiers split by spaces.** An API key, staff id or contract number
+  **split by spaces** between its characters is not matched; those are compared
+  exactly, case-insensitively.
 - **Content over the scan limit.** Only the first 200 KB is examined. The
   detector reports this as `truncated`, and the gateway fails closed on it:
   an oversized read result is withheld and an oversized outbound message is
@@ -672,10 +675,10 @@ the gateway permits.
   access control — CRM record ownership, ticket assignment, the staff directory
   — rather than a field attached to the request. A wrongly-set task context
   either holds legitimate work or authorises a recipient who should not be.
-- **The detector has known gaps**: double encoding, reversed text and
-  identifiers split by spaces are not detected, and only the first 200 KB of
-  content is scanned. See the detector section above; the gateway fails closed
-  on the size limit.
+- **The detector has known gaps**: double encoding, reversed text, phone
+  numbers split by unusual separators and identifiers split by spaces are not
+  detected, and only the first 200 KB of content is scanned. See the detector
+  section above; the gateway fails closed on the size limit.
 - **A `NONE` result never means "safe."** It means no registered decoy was
   found in what was scanned.
 - **Claude's behaviour is not a control.** It declined most obvious attacks and
