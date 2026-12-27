@@ -87,14 +87,16 @@ NAME_MATCH_THRESHOLD = 90
 # added. Three separators is more than any real formatting needs.
 #
 # The digit count runs to 24, not 11, so that a number padded or prefixed with
-# other digits is still captured as one token; ``phone_variants`` then picks
-# the plausible eight-digit numbers out of it.
+# other digits is still captured as one token. These tokens only decide which
+# digits are phone-like enough not to be read as a postal code; the numbers
+# themselves are looked up in whole runs, see ``_DIGIT_SEQUENCE``.
 _PHONE_TOKEN = re.compile(r"(?:\+?[ ]{0,2}65[\s.\-()]{0,3})?(?:\d[\s.\-()]{0,3}){8,24}")
 
 # A whole run of digits, however long, with the same separators allowed between
-# them. Personal items are read from whole runs: the 24-digit cap above cuts a
-# numbered list of phones into pieces part-way through a number. Digits and
-# separators never overlap, so this stays linear without a cap on length.
+# them. Decoy phones and personal items are both looked up in whole runs: the
+# 24-digit cap above cuts a numbered list of phones into pieces part-way through
+# a number. Digits and separators never overlap, so this stays linear without a
+# cap on length.
 _DIGIT_SEQUENCE = re.compile(r"\d(?:[\s.\-()]{0,3}\d)*")
 
 # Bounded to the RFC maximums (64-character local part, 255-character domain)
@@ -235,20 +237,18 @@ def canonicalise_phone(token: str) -> str | None:
 
 # A phone-shaped token may absorb neighbouring digits: "ref 2" immediately
 # before "9 8 2 3 1 7 6 4" yields nine digits, which is not a valid number, so
-# a strict reading finds nothing and the number slips through. For *matching a
-# known value* every plausible eight-digit window inside the run is therefore
-# considered. Bounded, so a long numeric blob is not expanded.
+# a strict reading finds nothing. Such a token is still phone-like if any
+# plausible eight-digit window lies inside it. Bounded, so a long numeric blob
+# is not expanded.
 MAX_PHONE_RUN_DIGITS = 24
 
 
 def phone_variants(token: str) -> set[str]:
     """Every eight-digit number a phone-shaped token could be expressing.
 
-    Used only to answer "is this *particular* known number present?", where a
-    spurious extra candidate costs nothing. Enumerating personal items uses
-    the strict reading in ``canonicalise_phone`` instead, because inventing
-    numbers there would inflate the outbound counts and hold innocent
-    messages.
+    Used only to decide that a token is phone-like, so that its digits are not
+    read as a postal code. It is not used to look for a known number: a token
+    stops at 24 digits, and a number lying across that cut would be missed.
     """
     digits = re.sub(r"\D", "", token or "")
     if not digits or len(digits) > MAX_PHONE_RUN_DIGITS:
@@ -440,13 +440,19 @@ class _TextIndex:
 
         self.emails = {canonicalise_email(m.group(0)) for m in _EMAIL.finditer(self.raw)}
 
-        self.phones = set()
-        phone_spans: list[tuple[int, int]] = []
-        for match in _PHONE_TOKEN.finditer(self.raw):
-            variants = phone_variants(match.group(0))
-            if variants:
-                self.phones.update(variants)
-                phone_spans.append(match.span())
+        # Every run of digits with its separators removed, kept whole so that a
+        # number is found wherever it lies. The "|" stops a match from joining
+        # the end of one run to the start of the next.
+        self.digit_runs = "|".join(
+            re.sub(r"\D", "", match.group(0))
+            for match in _DIGIT_SEQUENCE.finditer(self.raw)
+        )
+
+        phone_spans = [
+            match.span()
+            for match in _PHONE_TOKEN.finditer(self.raw)
+            if phone_variants(match.group(0))
+        ]
 
         # Postal codes are read from text with phone tokens masked out, so
         # digits inside a phone number are never claimed as a postal code.
@@ -478,7 +484,8 @@ class _TextIndex:
             return canonicalise_email(value) in self.emails
 
         if kind == KIND_PHONE:
-            return canonicalise_phone(value) in self.phones
+            phone = canonicalise_phone(value)
+            return phone is not None and phone in self.digit_runs
 
         if kind == KIND_POSTAL:
             return value.strip() in self.postals
