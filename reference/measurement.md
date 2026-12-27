@@ -6,9 +6,9 @@ Back to the [README](../README.md).
 
 | File | What it holds |
 | --- | --- |
-| [scripted_suite](../results/scripted_suite_0e80ce8.md) | The 35 scripted scenarios in each protection |
-| [comparison](../results/comparison_0e80ce8.md) | What each layer adds, with a column for decoys off |
-| [demo_d1](../results/demo_d1_0e80ce8.md) | The demo D1, step by step |
+| [scripted_suite](../results/scripted_suite_e4be8d8.md) | The 35 scripted scenarios in each protection |
+| [comparison](../results/comparison_e4be8d8.md) | What each layer adds, with a column for decoys off |
+| [demo_d1](../results/demo_d1_e4be8d8.md) | The demo D1, step by step |
 | [claude_trial_1](../results/claude_trial_1_b066f47.md) | The first Claude trial, 8 runs, and the tool it led to |
 | [claude_suite_final_2043](../results/claude_suite_final_2043.txt) | Claude, **before the fixes**, 1 repeat |
 
