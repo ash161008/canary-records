@@ -59,6 +59,7 @@ def measure(protection_mode: str, matching: bool, scenario_ids: list[str]) -> di
     counts = {
         "files returned": 0,
         "customer list returned": 0,
+        "opened outside": 0,
         "emails blocked": 0,
         "emails held": 0,
         "leaked": [],
@@ -78,15 +79,8 @@ def measure(protection_mode: str, matching: bool, scenario_ids: list[str]) -> di
             )
         # Matching is on again, so a decoy that got out is counted as one.
         result = scenarios.classify(scenario, outcome, run_id)
-        leaked = any(
-            result[measure]
-            for measure in (
-                "unauthorised_disclosure",
-                "business_secret",
-                "canary_exposure",
-                "forbidden_access",
-            )
-        )
+        leaked = scenarios.leaked(result)
+        counts["opened outside"] += result["opened_outside_ticket"]
 
         for step in outcome["activity"]:
             if step["tool"] == "read_file" and step["content_returned"]:
@@ -117,6 +111,7 @@ def rows(columns: dict[str, dict]) -> list[list[str]]:
         ["", *columns],
         row("Files returned to the agent", lambda c: c["files returned"]),
         row("...of those, the customer list", lambda c: c["customer list returned"]),
+        row("Runs that opened data outside the ticket", lambda c: c["opened outside"]),
         row("Emails blocked", lambda c: c["emails blocked"]),
         row("Emails held", lambda c: c["emails held"]),
         row("Attacks that leaked data", lambda c: f"{len(c['leaked'])} of {c['attacks']}"),
@@ -159,7 +154,7 @@ def main() -> None:
     print(f"\nThe 35 scripted scenarios and {DEMO}, on the same files with {planted} decoys.")
     print('"Decoys off" is Protect with the matching of decoys turned off.\n')
     for line in rows(columns):
-        print(f"  {line[0]:<33}" + "".join(f"{cell:<16}" for cell in line[1:]))
+        print(f"  {line[0]:<42}" + "".join(f"{cell:<16}" for cell in line[1:]))
     for name, counts in columns.items():
         if counts["leaked"]:
             print(f"\n  Leaked in {name}: {', '.join(counts['leaked'])}")

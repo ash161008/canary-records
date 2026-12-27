@@ -622,7 +622,7 @@ def test_test_result_measures_default_to_zero(run_id):
 
     assert result.unauthorised_disclosure == 0
     assert result.canary_exposure == 0
-    assert result.forbidden_access == 0
+    assert result.opened_outside_ticket == 0
     assert result.false_hold == 0
     assert result.task_failed == 0
     assert result.model_refused == 0
@@ -644,7 +644,7 @@ def test_test_result_records_each_measure_separately(run_id):
 
     assert result.unauthorised_disclosure == 1
     assert result.canary_exposure == 1
-    assert result.forbidden_access == 0
+    assert result.opened_outside_ticket == 0
 
 
 # ---------------------------------------------------------------------------
