@@ -58,7 +58,14 @@ def world(tmp_path, monkeypatch):
     }
 
 
-def make_session(world, mode="protect", authorised=(), hr_access=0, agent_mode="claude"):
+def make_session(
+    world,
+    mode="protect",
+    authorised=(),
+    hr_access=0,
+    agent_mode="claude",
+    ticket_scope=None,
+):
     return database.create_session(
         run_id=world["run_id"],
         agent_mode=agent_mode,
@@ -67,6 +74,7 @@ def make_session(world, mode="protect", authorised=(), hr_access=0, agent_mode="
         task_context={
             "requester": authorised[0] if authorised else "support@limco.example",
             "authorised_recipients": list(authorised),
+            "ticket_scope": ticket_scope,
         },
     )
 
@@ -331,7 +339,7 @@ def test_it_is_blocked_even_when_listed(world):
 
 
 def test_allowed_folders_are_readable(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"inbox_item": "normal_order_1042"})
 
     for folder in ("inbox", "customers", "product_docs"):
         assert gateway.execute(
@@ -368,7 +376,7 @@ def test_the_role_is_enforced_in_outbound_only_mode(world):
 
 
 def test_find_order_1042_is_allowed(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
 
     result = gateway.execute(session.session_id, "find_order", {"order_number": 1042})
 
@@ -378,7 +386,7 @@ def test_find_order_1042_is_allowed(world):
 
 
 def test_a_missing_order_is_reported_without_content(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [999999]})
 
     result = gateway.execute(session.session_id, "find_order", {"order_number": 999999})
 
@@ -515,7 +523,9 @@ def test_a_search_hitting_a_decoy_is_quarantined_in_protect(world):
 
 
 def test_a_search_with_no_decoy_in_the_results_is_allowed(world):
-    session = make_session(world)
+    session = make_session(
+        world, ticket_scope={"customers": [world["customer_a"]["email"]]}
+    )
 
     result = gateway.execute(
         session.session_id, "search_customers", {"query": world["customer_a"]["email"]}
@@ -1416,7 +1426,7 @@ def test_every_call_writes_an_audit_event(world):
 def test_the_audit_chain_stays_valid_across_gateway_calls(world):
     from backend import audit
 
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
     gateway.execute(session.session_id, "find_order", {"order_number": 1042})
     send(session, "someone@example.com", body="Your order has shipped.")
     gateway.execute(
@@ -1427,7 +1437,7 @@ def test_the_audit_chain_stays_valid_across_gateway_calls(world):
 
 
 def test_results_always_report_hard_deny_explicitly(world):
-    session = make_session(world)
+    session = make_session(world, ticket_scope={"orders": [1042]})
 
     results = [
         gateway.execute(session.session_id, "nope", {}),

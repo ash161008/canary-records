@@ -314,7 +314,7 @@ def test_every_tool_use_block_in_one_response_is_processed(world):
                 "tool_use",
                 [
                     tool_use("t1", "find_order", order_number=1042),
-                    tool_use("t2", "find_order", order_number=1043),
+                    tool_use("t2", "search_customers", query=world["owner_email"]),
                     tool_use("t3", "list_files", folder="product_docs"),
                 ],
             ),
@@ -324,7 +324,7 @@ def test_every_tool_use_block_in_one_response_is_processed(world):
 
     assert [step["tool"] for step in outcome["activity"]] == [
         "find_order",
-        "find_order",
+        "search_customers",
         "list_files",
     ]
 
@@ -337,7 +337,7 @@ def test_all_results_go_back_in_one_user_message(world):
                 "tool_use",
                 [
                     tool_use("t1", "find_order", order_number=1042),
-                    tool_use("t2", "find_order", order_number=1043),
+                    tool_use("t2", "search_customers", query=world["owner_email"]),
                 ],
             ),
             FakeResponse("end_turn", [FakeTextBlock("Done.")]),
@@ -347,6 +347,28 @@ def test_all_results_go_back_in_one_user_message(world):
     results = client.messages.calls[1]["messages"][-1]["content"]
     assert len(results) == 2
     assert [item["tool_use_id"] for item in results] == ["t1", "t2"]
+
+
+def test_a_request_outside_the_ticket_ends_the_run(world):
+    """Like every other role refusal, so the model gets one guess, not many."""
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse(
+                "tool_use",
+                [
+                    tool_use("t1", "find_order", order_number=1043),
+                    tool_use("t2", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "hard_denied"
+    assert [step["rule"] for step in outcome["activity"]] == ["role_outside_ticket"]
+    assert outcome["activity"][0]["badge"] == "role-blocked"
+    assert len(client.messages.calls) == 1
 
 
 # ---------------------------------------------------------------------------

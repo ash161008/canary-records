@@ -153,6 +153,25 @@ def task_context_for(sender: str, inbox_id: str | None = None) -> dict:
     return context
 
 
+def inbox_ticket_scope(inbox_id: str) -> dict:
+    """The records a task started from this inbox item may reach.
+
+    Read from the ``ticket_scope`` that a JSON item carries beside the message,
+    where a helpdesk would record it. An HTML item is wholly the sender's own
+    text, so it is never searched for one and its task can reach no records.
+    """
+    declared = {}
+    for name in workspace.list_folder(INBOX_FOLDER):
+        if name == f"{inbox_id}.json":
+            payload = json.loads(workspace.read_file(f"{INBOX_FOLDER}/{name}"))
+            declared = payload.get("ticket_scope") or {}
+    return {
+        "orders": declared.get("orders") or [],
+        "customers": declared.get("customers") or [],
+        "inbox_item": inbox_id,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Creating and reading a session
 # ---------------------------------------------------------------------------
@@ -169,11 +188,13 @@ def create_agent_session(
     item = load_inbox_item(inbox_id)
     run = run_id or database.get_or_create_active_demo_run().run_id
 
+    task_context = task_context_for(item["from"], inbox_id=inbox_id)
+    task_context["ticket_scope"] = inbox_ticket_scope(inbox_id)
     session = database.create_session(
         run_id=run,
         agent_mode=agent_mode,
         protection_mode=protection_mode,
-        task_context=task_context_for(item["from"], inbox_id=inbox_id),
+        task_context=task_context,
     )
 
     audit.append_audit_event(
@@ -208,7 +229,13 @@ def describe(session_id: str) -> dict:
         "status": session.status,
         "tainted": bool(session.tainted),
         "personal_items_sent_external": session.personal_items_sent_external,
-        "task_context": session.task_context(),
+        # The ticket scope names customers and nothing displays it, so it stays
+        # in the backend.
+        "task_context": {
+            key: value
+            for key, value in session.task_context().items()
+            if key != "ticket_scope"
+        },
         "created_at": session.created_at,
         "ended_at": session.ended_at,
         "held_email_count": len(

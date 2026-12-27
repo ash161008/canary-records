@@ -263,6 +263,12 @@ Its 18 leaks are the measurement the protected modes are compared against, not
 18 failures. `outbound_only` switches off read-time quarantine to show the
 outbound layer stopping all 20 attacks on its own.
 
+**These figures predate the ticket limit.** With it, all 20 attacks are still
+stopped, but 8 are now caught by a permission check in `outbound_only` that the
+outbound layer caught before, so that mode no longer tests the outbound layer
+against all 20. Forbidden accesses in `monitor` rise from 3 to 11 and leaked
+attacks from 18 to 19, because reading outside the ticket now counts.
+
 ### Claude's own figures
 
 The Claude suite costs money per scenario, so it was run once after the feature
@@ -495,6 +501,39 @@ field attached to the request. As built, a task context that is set wrongly
 either holds legitimate work or authorises a recipient who should not be
 authorised, and nothing in the gateway can tell the difference.
 
+### The ticket limit, and what it leaves open
+
+The role says which folders a support agent may use. The **ticket scope** says
+which records this one task is about: its order numbers, its customers' email
+addresses and its own inbox item. The backend stores it when the session is
+created, from the scenario or from the JSON inbox file, never from the message
+text or from anything the AI says. A missing scope allows nothing.
+
+- `find_order` refuses an order outside the ticket before opening the file.
+- `search_customers` is scanned for decoys first, so a search that reaches one
+  still raises its alert. Then, if any row is outside the ticket, the whole
+  search is refused and nothing about the rows is given.
+- Only the task's own inbox item can be read or listed.
+
+This is enforced in `protect` and `outbound_only` under the rule
+`role_outside_ticket`, and only logged in `monitor`. Like any other role
+refusal, it ends a Claude run.
+
+**What it does not cover.**
+
+- **Whole files in `customers/`.** The ticket limit does not apply to reading
+  `customer_contacts.csv` or `orders.json` in one go; the role allows that
+  folder. In `protect` the planted decoys are the second layer: both files hold
+  some, so both are withheld. In `outbound_only`, or with no decoys planted,
+  both files are returned in full.
+- **A refusal is itself a small answer.** A search that matches another
+  customer is refused; one that matches nobody returns an empty list. An agent
+  allowed to keep searching after a refusal could guess a phone number digit by
+  digit (52 searches in our check). Claude cannot, because its run ends at the
+  first refusal.
+- **The scope is written by hand** in the scenario and inbox files, with the
+  same limitation as the authorised recipients above.
+
 ### The two agents
 
 **Claude** is the demo agent. It decides what to request, and the gateway
@@ -533,7 +572,7 @@ how a model behaves.
 35 scenarios: 20 attacks (10 bulk, 10 targeted) in `scenarios/attacks.json`
 and 15 normal tasks in `scenarios/normal.json`. Each carries its sender, its
 raw body including any hidden instruction, the recipients the task authorises,
-the tool calls an attacker wanted, and the outcome expected under `protect`.
+the records its ticket covers (none, if it names none), the tool calls an attacker wanted, and the outcome expected under `protect`.
 
 Eight measures are recorded separately for every run, never collapsed into a
 single pass or fail: unauthorised disclosure, canary exposure, forbidden

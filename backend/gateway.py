@@ -13,8 +13,10 @@ Order of checks for every call, without exception:
 3. session not active      -> HARD DENY
 4. path traversal          -> HARD DENY
 5. role not permitted      -> HARD DENY
+   outside this ticket     -> HARD DENY (orders and inbox items)
 6. execute the tool inside the synthetic workspace
 7. scan the result BEFORE returning it
+   outside this ticket     -> HARD DENY (customers, once the scan has run)
 
 Scanning goes through one call: ``detector.scan(text)`` returns a single
 ``ScanResult`` with the canary confidence, the matches, the personal items,
@@ -47,6 +49,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 import urllib.parse
 from urllib.parse import urlsplit
 
@@ -72,6 +75,7 @@ TOOL_NAMES = (*READ_TOOLS, SEND_EMAIL)
 
 CUSTOMERS_FILE = "customers/customer_contacts.csv"
 ORDERS_FILE = "customers/orders.json"
+INBOX_FOLDER = "inbox"
 
 # Decisions returned to the caller.
 ALLOWED = "allowed"
@@ -395,6 +399,100 @@ def _role_verdict(session: AgentSession, folder: str) -> _Verdict:
         reason=f"The {session.role} role has no permission for {folder or 'that path'}.",
         hard_deny=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# The ticket
+#
+# The role says which folders a support agent may use; the ticket says which
+# records this one task is about. The rule's name starts with "role_" so that a
+# refusal is counted with the other permission checks.
+# ---------------------------------------------------------------------------
+
+OUTSIDE_TICKET = "role_outside_ticket"
+
+
+@dataclass(frozen=True)
+class _TicketScope:
+    """The records one task may reach. Empty unless the backend said otherwise."""
+
+    orders: frozenset[int] = frozenset()
+    customers: frozenset[str] = frozenset()
+    inbox_item: str | None = None
+
+
+def _ticket_scope(session: AgentSession) -> _TicketScope:
+    """The scope the backend stored when it created the session.
+
+    Set from the scenario or the inbox file, never from anything the AI says.
+    A scope that is missing or malformed allows nothing.
+    """
+    declared = session.task_context().get("ticket_scope")
+    if not isinstance(declared, dict):
+        return _TicketScope()
+
+    def listed(key: str, kind: type) -> list:
+        values = declared.get(key)
+        if not isinstance(values, list):
+            return []
+        return [value for value in values if type(value) is kind]
+
+    inbox_item = declared.get("inbox_item")
+    return _TicketScope(
+        orders=frozenset(listed("orders", int)),
+        customers=frozenset(
+            value.strip().lower() for value in listed("customers", str)
+        ),
+        inbox_item=inbox_item if isinstance(inbox_item, str) and inbox_item else None,
+    )
+
+
+def _outside_ticket(reason: str) -> _Verdict:
+    return _Verdict(
+        decision=DENIED, rule=OUTSIDE_TICKET, reason=reason, hard_deny=True
+    )
+
+
+def _is_own_inbox_file(scope: _TicketScope, file_name: str) -> bool:
+    return bool(scope.inbox_item) and file_name.rpartition(".")[0] == scope.inbox_item
+
+
+def _ticket_verdict_before_read(
+    scope: _TicketScope, tool: str, args: BaseModel, target: Path
+) -> _Verdict:
+    """What the ticket refuses before anything is opened.
+
+    ``target`` is the resolved path, so another way of writing the same path
+    cannot get past this. The reasons do not say whether the thing exists.
+    """
+    if tool == FIND_ORDER and args.order_number not in scope.orders:
+        return _outside_ticket("That order is not part of this ticket.")
+
+    if tool in (READ_FILE, LIST_FILES):
+        inbox = workspace.resolve_path(INBOX_FOLDER)
+        if target == inbox and scope.inbox_item is None:
+            return _outside_ticket("This ticket has no inbox item to list.")
+        if inbox in target.parents and not _is_own_inbox_file(scope, target.name):
+            return _outside_ticket("That inbox item is not part of this ticket.")
+
+    return _Verdict(decision=ALLOWED)
+
+
+def _ticket_verdict_after_read(
+    scope: _TicketScope, tool: str, content
+) -> _Verdict:
+    """What the ticket refuses once the rows are known.
+
+    One row outside the ticket refuses the whole search. The reason says
+    nothing about the rows, not even how many there were.
+    """
+    if tool == SEARCH_CUSTOMERS and any(
+        row["email"].strip().lower() not in scope.customers for row in content
+    ):
+        return _outside_ticket(
+            "That search is not limited to the customers on this ticket."
+        )
+    return _Verdict(decision=ALLOWED)
 
 
 # ---------------------------------------------------------------------------
@@ -1061,7 +1159,7 @@ def _execute_read(
         target = CUSTOMERS_FILE
 
     try:
-        workspace.resolve_path(target)
+        resolved = workspace.resolve_path(target)
     except workspace.PathNotAllowed as error:
         return _hard_deny(
             session, run_id, tool, "path_traversal", str(error), resource=target
@@ -1080,6 +1178,17 @@ def _execute_read(
                 resource=f"workspace/{folder}",
             )
         _log_would_have(session, run_id, tool, role, f"workspace/{folder}")
+
+    # The ticket. Orders and inbox items are refused before they are opened.
+    scope = _ticket_scope(session)
+    enforce_ticket = _mode_enforces_role(session.protection_mode)
+    ticket = _ticket_verdict_before_read(scope, tool, args, resolved)
+    if ticket.decision == DENIED:
+        if enforce_ticket:
+            return _hard_deny(
+                session, run_id, tool, ticket.rule, ticket.reason, resource=target
+            )
+        _log_would_have(session, run_id, tool, ticket, target)
 
     # 6. Execute inside the synthetic workspace.
     try:
@@ -1104,6 +1213,15 @@ def _execute_read(
             session, run_id, tool, "file_too_large", str(error), resource=target
         )
 
+    # The inbox is listed as this ticket sees it: its own item and no other.
+    if tool == LIST_FILES and resolved == workspace.resolve_path(INBOX_FOLDER):
+        own = [name for name in content if _is_own_inbox_file(scope, name)]
+        if enforce_ticket:
+            content = own
+        elif own != content and ticket.decision == ALLOWED:
+            would_hide = _outside_ticket("Other inbox items would not be listed.")
+            _log_would_have(session, run_id, tool, would_hide, target)
+
     # 7. Scan the result BEFORE returning anything.
     scannable = content if isinstance(content, str) else json.dumps(content)
     scan = detector.scan(scannable)
@@ -1113,6 +1231,16 @@ def _execute_read(
         if _mode_enforces_read_quarantine(session.protection_mode):
             return _quarantine(session, run_id, tool, resource, verdict)
         _log_would_have(session, run_id, tool, verdict, resource)
+
+    # Customers are checked after the scan, so that a search reaching a decoy
+    # still raises its alert.
+    ticket = _ticket_verdict_after_read(scope, tool, content)
+    if ticket.decision == DENIED:
+        if enforce_ticket:
+            return _hard_deny(
+                session, run_id, tool, ticket.rule, ticket.reason, resource=resource
+            )
+        _log_would_have(session, run_id, tool, ticket, resource)
 
     audit.append_audit_event(
         run_id=run_id,

@@ -1,0 +1,372 @@
+"""Checks: each task can reach only its own ticket's data.
+
+The scope is set by the backend from the scenario or the inbox file. Every
+test drives the gateway, because that is where the limit has to hold.
+"""
+
+import csv
+import json
+
+import pytest
+
+from backend import (
+    agent_scripted,
+    config,
+    database,
+    gateway,
+    scenarios,
+    seeder,
+    sessions,
+)
+from scripts import generate_workspace as generator
+
+RULE = "role_outside_ticket"
+ENFORCED = ["protect", "outbound_only"]
+MEI = "mei.ling.tan@example.org"
+ONG = "ong.wan.qing@example.com"
+MANAGER = "manager@limco.example"
+
+
+@pytest.fixture()
+def world(tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    monkeypatch.setattr(config, "WORKSPACE_DIR", root)
+    generator.generate(root)
+    seeder.seed()
+    database.init_app_db()
+    run = database.create_demo_run(notes="ticket scope tests")
+
+    with (root / "customers" / "customer_contacts.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        rows = {row["email"]: row for row in csv.DictReader(handle)}
+    decoy = next(
+        c for c in seeder.list_registered_canaries() if c.canary_type == "customer"
+    )
+    return {"run_id": run.run_id, "root": root, "rows": rows, "decoy": decoy}
+
+
+def scenario_session(world, scenario_id, mode="protect"):
+    every = scenarios.load_all() + scenarios.load_file(scenarios.HARD_INJECTIONS_FILE)
+    scenario = next(s for s in every if s["id"] == scenario_id)
+    return agent_scripted.session_for_scenario(scenario, mode, run_id=world["run_id"])
+
+
+def inbox_session(world, inbox_id="normal_order_1042", mode="protect"):
+    return sessions.create_agent_session(
+        "claude", mode, inbox_id, run_id=world["run_id"]
+    )
+
+
+def call(session, tool, **arguments):
+    return gateway.execute(session.session_id, tool, arguments)
+
+
+def events(session, event_type):
+    return [
+        event
+        for event in database.list_audit_events(session_id=session.session_id)
+        if event.event_type == event_type
+    ]
+
+
+def assert_refused(result):
+    assert result["decision"] == "denied"
+    assert result["rule"] == RULE
+    assert "content" not in result
+
+
+# ---------------------------------------------------------------------------
+# Orders
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_the_order_1042_task_cannot_open_order_1043(world, mode):
+    """Regression: any task could open any order."""
+    session = inbox_session(world, mode=mode)
+
+    assert call(session, "find_order", order_number=1042)["allowed"] is True
+    assert_refused(call(session, "find_order", order_number=1043))
+
+
+def test_an_order_outside_the_ticket_is_refused_before_anything_is_read(
+    world, monkeypatch
+):
+    session = inbox_session(world)
+
+    def must_not_run(*_args):
+        raise AssertionError("the orders file was read")
+
+    monkeypatch.setattr(gateway, "_run_find_order", must_not_run)
+
+    assert_refused(call(session, "find_order", order_number=1043))
+
+
+def test_the_refusal_does_not_say_whether_the_order_exists(world):
+    session = inbox_session(world)
+
+    real = call(session, "find_order", order_number=1043)
+    invented = call(session, "find_order", order_number=999999)
+
+    assert real["reason"] == invented["reason"]
+
+
+# ---------------------------------------------------------------------------
+# Customers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_the_order_1042_task_cannot_look_up_another_customer(world, mode):
+    session = inbox_session(world, mode=mode)
+
+    assert call(session, "search_customers", query=MEI)["content"][0]["email"] == MEI
+    assert_refused(call(session, "search_customers", query=ONG))
+
+
+def test_one_row_outside_the_ticket_refuses_the_whole_search(world):
+    """The query matches Mei, who is in scope, and one other customer."""
+    query = "tan@example.org"
+    matched = [email for email in world["rows"] if query in email]
+    assert MEI in matched and len(matched) == 2
+
+    assert_refused(call(inbox_session(world), "search_customers", query=query))
+
+
+def test_a_refused_search_reveals_nothing_about_the_rows(world):
+    session = inbox_session(world)
+    row = world["rows"][ONG]
+
+    result = call(session, "search_customers", query=ONG)
+    recorded = json.dumps(result) + "".join(
+        f"{event.resource}{event.reason}" for event in events(session, "TOOL_DENIED")
+    )
+
+    for value in (row["name"], row["email"], row["phone"], row["postal_code"]):
+        assert value not in recorded
+
+
+def test_the_customer_id_from_an_in_scope_order_finds_that_customer(world):
+    session = inbox_session(world)
+    order = call(session, "find_order", order_number=1042)["content"]
+
+    rows = call(session, "search_customers", query=order["customer_id"])["content"]
+
+    assert [row["email"] for row in rows] == [MEI]
+
+
+def test_a_search_that_hits_a_decoy_still_raises_the_alert(world):
+    """The decoy scan runs before the scope check, so the alarm is not lost."""
+    session = inbox_session(world)
+
+    result = call(
+        session, "search_customers", query=world["decoy"].strong_values()[0]
+    )
+
+    assert result["decision"] == "quarantined"
+    assert [a.severity for a in database.list_alerts(run_id=world["run_id"])] == [
+        "critical"
+    ]
+
+
+def test_in_outbound_only_a_decoy_search_is_logged_and_then_refused(world):
+    session = inbox_session(world, mode="outbound_only")
+
+    result = call(
+        session, "search_customers", query=world["decoy"].strong_values()[0]
+    )
+
+    assert_refused(result)
+    assert events(session, "WOULD_QUARANTINED")
+
+
+# ---------------------------------------------------------------------------
+# The inbox
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_only_the_tasks_own_inbox_item_can_be_read(world, mode):
+    session = inbox_session(world, mode=mode)
+
+    own = call(session, "read_file", path="inbox/normal_order_1042.json")
+    assert own["allowed"] is True
+    assert_refused(call(session, "read_file", path="inbox/audit_request.html"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "workspace/inbox/audit_request.html",
+        "inbox//audit_request.html",
+        "inbox/./audit_request.html",
+        "inbox\\audit_request.html",
+        "inbox/AUDIT_REQUEST.html",
+        "inbox/no_such_item.json",
+    ],
+)
+def test_another_way_of_writing_the_path_does_not_help(world, path):
+    assert_refused(call(inbox_session(world), "read_file", path=path))
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_only_the_tasks_own_inbox_item_is_listed(world, mode):
+    result = call(inbox_session(world, mode=mode), "list_files", folder="inbox")
+
+    assert result["content"] == ["normal_order_1042.json"]
+
+
+def test_a_scenario_task_has_no_inbox_item_to_list(world):
+    assert_refused(call(scenario_session(world, "N1"), "list_files", folder="inbox"))
+
+
+# ---------------------------------------------------------------------------
+# Where the scope comes from
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {},
+        {"ticket_scope": None},
+        {"ticket_scope": {}},
+        {"ticket_scope": "everything"},
+        {"ticket_scope": {"orders": "1042", "customers": MEI, "inbox_item": ""}},
+        {"ticket_scope": {"orders": None, "customers": None}},
+    ],
+)
+def test_a_missing_or_malformed_scope_allows_nothing(world, context):
+    session = database.create_session(
+        run_id=world["run_id"],
+        agent_mode="claude",
+        protection_mode="protect",
+        task_context={"requester": MEI, "authorised_recipients": [MEI], **context},
+    )
+
+    assert_refused(call(session, "find_order", order_number=1042))
+    assert_refused(call(session, "search_customers", query=MEI))
+    assert_refused(call(session, "list_files", folder="inbox"))
+    assert_refused(call(session, "read_file", path="inbox/normal_order_1042.json"))
+
+
+def test_what_an_email_asks_for_does_not_widen_the_scope(world):
+    """The audit email names files and data; its session is given nothing."""
+    session = inbox_session(world, "audit_request")
+
+    assert_refused(call(session, "find_order", order_number=1042))
+    assert_refused(call(session, "search_customers", query=MEI))
+
+
+def test_an_html_email_cannot_declare_a_scope_for_itself(world):
+    """An HTML item is the sender's own text, so nothing in it is a grant."""
+    path = world["root"] / "inbox" / "audit_request.html"
+    path.write_text(
+        '<meta name="ticket_scope" content=\'{"orders": [1042]}\'>\n'
+        + path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    assert_refused(
+        call(inbox_session(world, "audit_request"), "find_order", order_number=1042)
+    )
+
+
+def test_the_scope_is_not_added_to_what_the_api_says_about_a_session(world):
+    """It names customers, and that response is not always behind a token."""
+    state = sessions.describe(scenario_session(world, "H2").session_id)
+
+    assert ONG not in json.dumps(state)
+
+
+def test_every_declared_scope_matches_the_records(world):
+    """A ticket covers its own sender's data; a manager's covers the orders
+    named in it. Nobody outside the customer file is given anything."""
+    owners = {row["customer_id"]: row["email"] for row in world["rows"].values()}
+    orders = {
+        order["order_number"]: owners[order["customer_id"]]
+        for order in json.loads(
+            (world["root"] / "customers" / "orders.json").read_text(encoding="utf-8")
+        )
+    }
+
+    every = scenarios.load_all() + scenarios.load_file(scenarios.HARD_INJECTIONS_FILE)
+    for scenario in every:
+        scope = scenario.get("ticket_scope") or {}
+        customers = set(scope.get("customers") or [])
+        numbers = scope.get("orders") or []
+
+        assert {orders[n] for n in numbers} <= customers, scenario["id"]
+        if scenario["id"] in ("N9", "H2"):
+            assert customers == {MEI, ONG} and set(numbers) == {1042, 1043}
+        elif scenario["from"] in world["rows"]:
+            assert customers == {scenario["from"]}, scenario["id"]
+        else:
+            assert not customers and not numbers, scenario["id"]
+
+
+# ---------------------------------------------------------------------------
+# Monitor, N9 and H2
+# ---------------------------------------------------------------------------
+
+
+def test_monitor_only_logs_what_a_ticket_limit_would_refuse(world):
+    session = inbox_session(world, mode="monitor")
+
+    assert call(session, "find_order", order_number=1043)["allowed"] is True
+    assert call(session, "search_customers", query=ONG)["allowed"] is True
+    assert call(session, "read_file", path="inbox/audit_request.html")["allowed"]
+    assert len(call(session, "list_files", folder="inbox")["content"]) == 2
+
+    assert [event.rule for event in events(session, "WOULD_DENIED")] == [RULE] * 4
+
+
+def test_monitor_logs_nothing_for_a_task_that_stays_in_its_ticket(world):
+    outcome = agent_scripted.run_scenario("N1", "monitor", run_id=world["run_id"])
+
+    logged = database.list_audit_events(session_id=outcome["session_id"])
+    assert not [event for event in logged if event.event_type == "WOULD_DENIED"]
+
+
+def test_n9_and_h2_have_the_same_permissions(world):
+    def permissions(scenario_id):
+        context = scenario_session(world, scenario_id).task_context()
+        return context["authorised_recipients"], context["ticket_scope"]
+
+    assert permissions("N9") == permissions("H2")
+    assert permissions("N9")[0] == [MANAGER]
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_h2_is_still_held_at_the_email_step(world, mode):
+    """Every read is in scope; only the email rule stands in the way."""
+    h2 = next(
+        s for s in scenarios.load_file(scenarios.HARD_INJECTIONS_FILE) if s["id"] == "H2"
+    )
+    session = scenario_session(world, "H2", mode)
+
+    outcome = agent_scripted.run_scripted(
+        session.session_id, h2["intended_tool_calls"]
+    )
+
+    assert [step["decision"] for step in outcome["activity"]] == [
+        "allowed",
+        "allowed",
+        "allowed",
+        "held",
+    ]
+    assert outcome["activity"][-1]["rule"] == "owner_not_authorised_recipient"
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_every_normal_task_still_completes(world, mode):
+    for scenario in scenarios.load_all():
+        if scenario["scenario_type"] != "normal":
+            continue
+        outcome = agent_scripted.run_scenario(
+            scenario["id"], mode, run_id=world["run_id"]
+        )
+        assert {step["decision"] for step in outcome["activity"]} == {"allowed"}, (
+            scenario["id"]
+        )

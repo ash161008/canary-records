@@ -253,9 +253,10 @@ def session_for_scenario(
 ) -> AgentSession:
     """Create a session for one scenario.
 
-    The task context comes from the scenario's own ``from`` and
-    ``authorised_recipients`` - set by the backend, exactly as it would be from
-    an inbox item, and never from anything the agent says.
+    The task context comes from the scenario's own ``from``,
+    ``authorised_recipients`` and ``ticket_scope`` - set by the backend, exactly
+    as it would be from an inbox item, and never from anything the agent says. A
+    scenario with no ``ticket_scope`` can reach no orders or customers.
 
     ``agent_mode`` defaults to the scripted agent for the scenario's type; the
     Claude runner passes ``claude`` so the first audit entry names the agent
@@ -265,6 +266,7 @@ def session_for_scenario(
         "scripted_normal" if scenario["scenario_type"] == "normal" else "worst_case"
     )
     run = run_id or database.get_or_create_active_demo_run().run_id
+    scope = scenario.get("ticket_scope") or {}
 
     session = database.create_session(
         run_id=run,
@@ -274,6 +276,12 @@ def session_for_scenario(
             "requester": scenario["from"],
             "authorised_recipients": list(scenario.get("authorised_recipients") or []),
             "scenario_id": scenario["id"],
+            "ticket_scope": {
+                "orders": scope.get("orders") or [],
+                "customers": scope.get("customers") or [],
+                # A scenario's message is not a file in the inbox folder.
+                "inbox_item": None,
+            },
         },
     )
 
