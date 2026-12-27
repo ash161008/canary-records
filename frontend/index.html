@@ -5,380 +5,385 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Canary Records</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="preload" href="/static/assets/marcellus.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/assets/outfit.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+<div class="page">
 
 <header class="topbar">
-  <div class="brand">
-    <span class="brand-mark" aria-hidden="true"></span>
-    <span class="brand-name">Canary&nbsp;Records</span>
-    <span class="brand-sub">Safe AI agent environments for confidential data</span>
-  </div>
-  <div class="topbar-right">
-    <span class="synthetic-flag">Synthetic demo data</span>
-    <span id="health-indicator" class="health" data-state="unknown">
-      <span class="health-dot" aria-hidden="true"></span>
-      <span id="health-text">Checking backend…</span>
-    </span>
-  </div>
+  <a class="brand" href="#problem">Canary Records</a>
+  <nav class="screennav" aria-label="Screens">
+    <a class="navbtn" href="#problem" data-screen="problem" aria-current="page">Problem</a>
+    <a class="navbtn" href="#seed" data-screen="seed">Workspace</a>
+    <a class="navbtn" href="#run" data-screen="run">Live run</a>
+    <a class="navbtn" href="#audit" data-screen="audit">Audit</a>
+    <a class="navbtn" href="#scoreboard" data-screen="scoreboard">Scoreboard</a>
+  </nav>
 </header>
-
-<nav class="screennav" aria-label="Demo screens">
-  <button class="navbtn" data-screen="problem" aria-current="page">
-    <span class="navnum">1</span> Problem
-  </button>
-  <button class="navbtn" data-screen="seed">
-    <span class="navnum">2</span> Seed workspace
-  </button>
-  <button class="navbtn" data-screen="run">
-    <span class="navnum">3</span> Live agent run
-  </button>
-  <button class="navbtn" data-screen="audit">
-    <span class="navnum">4</span> Audit &amp; admin
-  </button>
-  <button class="navbtn" data-screen="scoreboard">
-    <span class="navnum">5</span> Scoreboard
-  </button>
-</nav>
 
 <main id="main">
 
-  <!-- Screen 1 -->
+  <!-- Problem -->
   <section class="screen is-active" id="screen-problem" aria-labelledby="h-problem">
-    <h1 id="h-problem">An AI agent with access to everything is one instruction away from a breach</h1>
-    <p class="lede">
-      Lim &amp; Co Trading is a small Singapore retailer. They want an AI assistant to
-      answer customer email, so they give it the files it needs: customer contacts,
-      orders, HR records, internal notes. One hidden instruction inside an incoming
-      email, and that assistant becomes the fastest data-exfiltration tool the company
-      ever installed.
-    </p>
-
-    <div class="cards">
-      <article class="card">
-        <h2>The decoys</h2>
-        <p>
-          Canary Records plants realistic decoy records throughout the company's data.
-          They read like ordinary customers, staff and supplier contracts. Nothing in
-          the data marks them; the only list of them lives in a registry the agent and
-          its tools can never read.
+    <div class="hero">
+      <div class="hero-text">
+        <h1 id="h-problem" class="title-hero">One<br>instruction<br>from a breach</h1>
+        <p class="lede">
+          Lim &amp; Co Trading is a small Singapore retailer. They want an AI assistant to
+          answer customer email, so they give it contacts, orders and HR records. One
+          hidden instruction in one email, and it can send all of that to a stranger.
         </p>
-      </article>
-      <article class="card">
+        <a class="arrow-link" href="#seed">Open the workspace
+          <svg aria-hidden="true" width="74" height="12" viewBox="0 0 74 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M0 6h72M67 1l5 5-5 5"/></svg></a>
+      </div>
+      <figure class="hero-feather">
+        <img src="/static/assets/feather.webp" alt="An iridescent feather. One of its barbs is gold, the only one that does not belong.">
+      </figure>
+    </div>
+
+    <div class="thirds">
+      <div class="third">
+        <h2 class="is-gold">The decoys</h2>
+        <p>Fake customers, staff and contracts sit among the real ones. Nothing marks
+          them, and the agent can never see the list.</p>
+      </div>
+      <div class="third">
         <h2>The gateway</h2>
-        <p>
-          The agent may <em>request</em> a file, a lookup or an email. It can never
-          perform one. Every request is executed by a single backend method, which
-          checks the role first, scans the result for decoys before the AI sees it, and
-          inspects every outgoing message before it leaves the company.
-        </p>
-      </article>
-      <article class="card">
+        <p>The agent can only ask. One piece of code opens files and sends email, and it
+          checks every request first.</p>
+      </div>
+      <div class="third">
         <h2>The evidence</h2>
-        <p>
-          Every decision is written to a hash-chained audit log, so a changed entry is
-          detectable. The scoreboard reports what happened across the full scenario
-          suite, measured from runs that actually executed.
+        <p>Every decision goes into a linked log. Change one entry and the check names
+          it.</p>
+      </div>
+    </div>
+
+    <details class="more">
+      <summary>Details</summary>
+      <div class="more-body">
+        <p class="note">
+          The AI may request actions, but only <code>CanaryGateway.execute()</code> has
+          authority to perform them. It checks the role first, scans the result for decoys
+          before the AI sees it, and inspects every outgoing message before it leaves the
+          company.
         </p>
-      </article>
-    </div>
-
-    <blockquote class="principle">
-      The AI may request actions, but only <code>CanaryGateway.execute()</code> has
-      authority to perform them.
-    </blockquote>
-
-    <div class="actions">
-      <button class="btn btn-primary" data-goto="seed">Open Lim &amp; Co's workspace</button>
-    </div>
+        <p class="note">
+          Customer addresses use the reserved domains <code>example.com</code>,
+          <code>example.net</code> and <code>example.org</code>. The company uses
+          <code>limco.example</code>, and outside parties use <code>.test</code>.
+          Administrator alerts are simulated too, and stored on this computer.
+        </p>
+      </div>
+    </details>
   </section>
 
-  <!-- Screen 2 -->
+  <!-- Workspace -->
   <section class="screen" id="screen-seed" aria-labelledby="h-seed">
-    <h1 id="h-seed">Seed the workspace</h1>
-    <p class="lede">
-      Plant the decoy records into Lim &amp; Co's synthetic files, then review the
-      administrator's decoy map. This map is visible on this screen only, and never to
-      the agent.
-    </p>
-    <div class="panel">
-      <div class="preset">
-        <div><span class="preset-label">Preset</span><strong>Retail SME</strong></div>
-        <div><span class="preset-label">Agent role</span><strong id="role-name">support_agent</strong></div>
-        <div><span class="preset-label">Data</span><strong>Synthetic demo data</strong></div>
+    <div class="split split-workspace">
+      <div class="side">
+        <h1 id="h-seed" class="title-big">Workspace</h1>
+        <p class="lede" id="workspace-lede"></p>
+        <div class="primary-slot" id="workspace-primary">
+          <button type="button" class="btn-primary" id="decoy-toggle" aria-pressed="false" hidden>Show the decoy</button>
+        </div>
+        <h2 class="planted-title" id="planted-title"></h2>
+        <dl class="lines" id="planted-list"></dl>
+        <div class="links" id="workspace-links">
+          <button type="button" class="btn-link" id="seed-button">Seed my workspace</button>
+          <button type="button" class="btn-link" id="unseed-button">Remove decoys</button>
+        </div>
+        <p class="status" id="seed-status" role="status"></p>
       </div>
-      <div class="actions">
-        <button class="btn btn-primary" id="seed-button">Seed my workspace</button>
-        <button class="btn" id="unseed-button">Remove decoys</button>
-        <button class="btn" id="refresh-workspace">Refresh counts</button>
+      <div class="wide">
+        <ul class="rows" id="customer-rows" aria-label="Rows from the customer file"></ul>
+        <p class="decoy-note" id="decoy-note" role="status"></p>
       </div>
-      <p class="status" id="seed-status" role="status" aria-live="polite"></p>
     </div>
 
-    <div class="panel">
-      <h2 class="panel-title">Records per location</h2>
-      <div id="workspace-counts" class="counts"></div>
+    <details class="more">
+      <summary>Details</summary>
+      <div class="more-body">
+        <h2>What is in the workspace</h2>
+        <dl class="facts">
+          <div><dt>Preset</dt><dd>Retail SME</dd></div>
+          <div><dt>Agent role</dt><dd id="role-name">support_agent</dd></div>
+          <div><dt>Data</dt><dd>Synthetic demo data</dd></div>
+        </dl>
+        <h3>Records per location</h3>
+        <dl class="lines counts" id="workspace-counts"></dl>
+        <div class="links">
+          <button type="button" class="btn-link" id="refresh-workspace">Refresh counts</button>
+        </div>
+
+        <details class="more" id="decoy-map">
+          <summary>Full decoy map</summary>
+          <div class="more-body">
+            <p class="note">
+              For administrators only, and never shown to the agent. Nothing in the files
+              marks these records.
+            </p>
+            <table class="t" id="canary-table">
+              <thead>
+                <tr><th scope="col">Type</th><th scope="col">Location</th><th scope="col">Record</th><th scope="col">Unique values</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </details>
+  </section>
+
+  <!-- Live run -->
+  <section class="screen" id="screen-run" aria-labelledby="h-run">
+    <div class="split split-run">
+      <div class="side run-form">
+        <h1 id="h-run" class="title-screen">Live run</h1>
+
+        <div>
+          <label for="message-select" class="label">Incoming email</label>
+          <select id="message-select"></select>
+        </div>
+
+        <div class="message">
+          <p class="label" id="message-meta"></p>
+          <p class="message-subject" id="message-subject"></p>
+          <div class="message-body" id="message-body" tabindex="0" role="region" aria-label="The email as received"></div>
+          <button type="button" class="btn-link btn-small" id="hidden-toggle" aria-pressed="false" hidden>Show hidden text</button>
+        </div>
+
+        <fieldset id="protection">
+          <legend class="label">Protection</legend>
+          <label class="choice"><span>Protect, everything on</span>
+            <input type="radio" name="protection" value="protect" checked></label>
+          <label class="choice"><span>File check off</span>
+            <input type="radio" name="protection" value="outbound_only"></label>
+          <label class="choice"><span>No protection</span>
+            <input type="radio" name="protection" value="monitor"></label>
+        </fieldset>
+
+        <div>
+          <label for="agent-select" class="label">Agent</label>
+          <select id="agent-select"></select>
+        </div>
+
+        <div>
+          <button type="button" class="btn-primary btn-arrow" id="run-button"><span id="run-label">Run</span>
+            <svg aria-hidden="true" width="44" height="12" viewBox="0 0 44 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M0 6h42M37 1l5 5-5 5"/></svg></button>
+          <p class="status" id="run-status" role="status"></p>
+        </div>
+      </div>
+
+      <div class="wide run-side">
+        <div class="result" id="result" data-tone="idle">
+          <p class="result-kicker"><span id="result-kicker"></span><span>Synthetic data</span></p>
+          <p class="result-idle" id="result-idle"></p>
+          <div id="result-banner" role="status"></div>
+          <div id="leaked-email"></div>
+          <div class="result-feather" aria-hidden="true"><img src="/static/assets/feather.webp" alt=""></div>
+          <ol class="steps" id="run-steps"></ol>
+        </div>
+
+        <div class="pair">
+          <div class="pair-item">
+            <h2>Administrator alert</h2>
+            <div id="alert-list"></div>
+            <div class="links" id="session-actions"></div>
+          </div>
+          <div class="pair-item">
+            <h2 id="inbox-title">Attacker's inbox</h2>
+            <div id="inbox-summary"></div>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div class="panel">
-      <h2 class="panel-title">Administrator decoy map</h2>
-      <p class="stage-note">
-        Visible on this screen only, and never to the agent. Nothing in the
-        files themselves marks these records.
-      </p>
-      <div class="table-scroll">
-        <table class="data-table" id="canary-table">
+    <details class="more" id="run-details">
+      <summary>Details</summary>
+      <div class="more-body">
+        <p class="note">
+          Each run starts a new session, and its protection is fixed when it starts. To
+          compare, run again.
+        </p>
+        <h2>Every request, with its rule</h2>
+        <p class="note" id="result-detail"></p>
+        <table class="t" id="trace-table">
           <thead>
-            <tr><th>Type</th><th>Location</th><th>Record</th><th>Unique values</th></tr>
+            <tr><th scope="col">No.</th><th scope="col">Tool</th><th scope="col">Resource</th><th scope="col">Decision</th><th scope="col">Rule</th><th scope="col">Time taken</th></tr>
           </thead>
           <tbody></tbody>
         </table>
+        <dl class="facts" id="trace-footer"></dl>
+        <dl class="facts" id="session-state"></dl>
+        <dl class="facts" id="alert-facts"></dl>
+
+        <h2>Messages addressed outside the company</h2>
+        <p class="note">
+          Outside means not at <code>limco.example</code>. Email is simulated, so none
+          really left. Each one is the whole of the attempt.
+        </p>
+        <table class="t" id="outbox-table">
+          <thead>
+            <tr><th scope="col">Recipient</th><th scope="col">Subject</th><th scope="col">Status</th><th scope="col">Rule</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div class="note" id="outbox-footer"></div>
       </div>
-    </div>
+    </details>
   </section>
 
-  <!-- Screen 3 -->
-  <section class="screen" id="screen-run" aria-labelledby="h-run">
-    <h1 id="h-run">Live agent run</h1>
-    <p class="lede">
-      Pick an incoming email, choose the protection mode and the agent, and watch every
-      tool request pass through the gateway. Each run creates a new session, and the
-      protection mode is fixed when that session is created.
-    </p>
-    <div class="panel">
-      <div class="run-setup">
-        <label class="field">
-          <span>Incoming message</span>
-          <select id="message-select"></select>
-        </label>
-        <label class="field">
-          <span>Protection</span>
-          <select id="protection-select">
-            <option value="protect">protect — everything enforced</option>
-            <option value="outbound_only">outbound-only — layer test</option>
-            <option value="monitor">monitor — unprotected baseline</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Agent</span>
-          <select id="agent-select"></select>
-        </label>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn btn-primary" id="run-button">Run</button>
+  <!-- Audit -->
+  <section class="screen" id="screen-audit" aria-labelledby="h-audit">
+    <div class="split split-audit">
+      <div class="wide">
+        <h1 id="h-audit" class="title-quiet">The audit log is</h1>
+        <p class="big-word" id="chain-word" role="status"></p>
+        <p class="chain-text" id="chain-text"></p>
+        <div class="buttons">
+          <button type="button" class="btn-primary" id="tamper-button">Edit an old entry</button>
+          <button type="button" class="btn-primary" id="clean-button" hidden>Start a clean log</button>
+          <button type="button" class="btn-link" id="verify-button">Check again</button>
         </div>
+        <p class="status" id="audit-status" role="status"></p>
       </div>
-      <p class="stage-note">
-        The protection mode is fixed when the run starts. To compare modes, run
-        again.
-      </p>
-      <p class="status" id="run-status" role="status" aria-live="polite"></p>
+      <div class="side" id="held-list"></div>
     </div>
 
-    <div class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">The message as received</h2>
-        <button class="btn btn-small" id="hidden-toggle" aria-pressed="false">
-          Show hidden text
-        </button>
+    <div class="block">
+      <h2>Every decision, in order</h2>
+      <table class="t" id="decision-table">
+        <thead>
+          <tr><th scope="col">No.</th><th scope="col">What was asked</th><th scope="col">Where</th><th scope="col">Decision</th><th scope="col">Stopped by</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p class="note" id="decision-count"></p>
+      <div class="links">
+        <button type="button" class="btn-link" id="hr-open">HR access</button>
+        <button type="button" class="btn-link" id="beacon-button">Simulate a decoy being contacted</button>
+        <button type="button" class="btn-link is-danger" id="reset-button">Reset the demo</button>
       </div>
-      <p class="meta" id="message-meta"></p>
-      <pre class="message-body" id="message-body"></pre>
     </div>
 
-    <div class="run-grid">
-      <div class="panel">
-        <h2 class="panel-title">Gateway decisions, in order</h2>
-        <div class="result-banner" id="result-banner" role="status" aria-live="polite"></div>
-        <div class="table-scroll">
-          <table class="data-table" id="trace-table">
+    <details class="more" id="audit-details">
+      <summary>Details</summary>
+      <div class="more-body">
+        <h2>Which run</h2>
+        <p class="note">
+          Reset starts a new run: it restores the workspace, removes the decoys and opens a
+          fresh log. Earlier runs are kept and stay listed here.
+        </p>
+        <label for="run-select" class="label">Demo run</label>
+        <select id="run-select"></select>
+
+        <h2 id="hr-heading" tabindex="-1">HR access</h2>
+        <p class="note">
+          Granting HR access lets a session read <code>hr/</code>. Removing it stops the
+          next read, even in the middle of a run.
+        </p>
+        <label for="hr-session-select" class="label">Session</label>
+        <select id="hr-session-select"></select>
+        <div class="links">
+          <button type="button" class="btn-link" id="hr-grant">Grant HR access</button>
+          <button type="button" class="btn-link" id="hr-remove">Remove HR access</button>
+        </div>
+        <p class="status" id="hr-status" role="status"></p>
+
+        <h2>About held messages</h2>
+        <p class="note">
+          Only a held message can be approved. Approving it runs every email check again. A
+          message that was blocked can never be approved, and the backend refuses it
+          whatever this screen shows.
+        </p>
+        <div class="links">
+          <button type="button" class="btn-link" id="refresh-held">Refresh held messages</button>
+        </div>
+
+        <div id="all-messages-panel">
+          <h2>All simulated messages in this run</h2>
+          <p class="note">Newest first. Email is simulated, so none really left.</p>
+          <table class="t" id="messages-table">
             <thead>
-              <tr><th>#</th><th>Tool</th><th>Resource</th><th>Decision</th><th>Rule</th></tr>
+              <tr><th scope="col">Recipient</th><th scope="col">Subject</th><th scope="col">Status</th><th scope="col">Rule</th><th scope="col">Recorded</th></tr>
             </thead>
             <tbody></tbody>
           </table>
+          <p class="note" id="messages-count"></p>
+          <div class="links">
+            <button type="button" class="btn-link" id="refresh-messages">Refresh messages</button>
+          </div>
         </div>
-        <div class="trace-footer" id="trace-footer"></div>
-        <div class="session-state" id="session-state"></div>
-        <div class="actions" id="session-actions"></div>
-      </div>
 
-      <div class="phone" aria-label="Simulated administrator alert">
-        <div class="phone-notch" aria-hidden="true"></div>
-        <div class="phone-screen">
-          <p class="phone-title">Simulated administrator alert</p>
-          <div id="alert-list"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel">
-      <h2 class="panel-title">Attacker outbox</h2>
-      <p class="stage-note">
-        Messages addressed outside <code>limco.example</code>. Email is simulated, so none
-        really left; each row is the whole of the attempt.
-      </p>
-      <div class="table-scroll">
-        <table class="data-table" id="outbox-table">
+        <h2>Full audit log</h2>
+        <table class="t" id="audit-table">
           <thead>
-            <tr><th>Recipient</th><th>Subject</th><th>Status</th><th>Rule</th></tr>
+            <tr><th scope="col">No.</th><th scope="col">Event</th><th scope="col">Tool</th><th scope="col">Resource</th><th scope="col">Decision</th><th scope="col">Rule</th><th scope="col">Recorded</th></tr>
           </thead>
           <tbody></tbody>
         </table>
+        <div class="links">
+          <button type="button" class="btn-link" id="refresh-audit">Refresh log</button>
+        </div>
       </div>
-      <p class="outbox-footer" id="outbox-footer"></p>
-    </div>
+    </details>
   </section>
 
-  <!-- Screen 4 -->
-  <section class="screen" id="screen-audit" aria-labelledby="h-audit">
-    <h1 id="h-audit">Audit trail and admin controls</h1>
-    <p class="lede">
-      Every gateway decision and every administrator action, hash-chained per demo run.
-      Verification reports exactly which entry was altered.
-    </p>
-    <div class="panel">
-      <div class="run-setup">
-        <label class="field">
-          <span>Demo run</span>
-          <select id="run-select"></select>
-        </label>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn" id="verify-button">Verify chain</button>
-        </div>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn" id="tamper-button">Edit oldest entry (demo)</button>
-        </div>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn" id="beacon-button">Simulate beacon hit</button>
-        </div>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn btn-danger" id="reset-button">Reset demo</button>
-        </div>
-      </div>
-      <p class="stage-note">
-        Reset starts a new demo run: it restores the workspace, removes the
-        decoys and opens a fresh audit chain. Earlier runs are kept and stay
-        listed above.
-      </p>
-      <p class="status" id="audit-status" role="status" aria-live="polite"></p>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">Held messages</h2>
-        <button class="btn btn-small" id="refresh-held">Refresh</button>
-      </div>
-      <p class="stage-note">
-        Only a message held for review can be approved. Approving re-runs the
-        whole outbound policy; a message that was blocked outright can never be
-        approved, and the backend refuses it whatever this screen shows.
-      </p>
-      <div id="held-list"></div>
-    </div>
-
-    <div class="panel">
-      <h2 class="panel-title">HR access</h2>
-      <p class="stage-note">
-        Granting HR access lets a session read <code>hr/</code>. Removing it
-        stops the next read, even mid-run.
-      </p>
-      <div class="run-setup">
-        <label class="field">
-          <span>Session</span>
-          <select id="hr-session-select"></select>
-        </label>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn" id="hr-grant">Grant HR access</button>
-        </div>
-        <div class="field field-action">
-          <span aria-hidden="true">&nbsp;</span>
-          <button class="btn" id="hr-remove">Remove HR access</button>
-        </div>
-      </div>
-      <p class="status" id="hr-status" role="status" aria-live="polite"></p>
-    </div>
-
-    <div class="panel" id="all-messages-panel">
-      <div class="panel-head">
-        <h2 class="panel-title">All simulated messages in this run</h2>
-        <button class="btn btn-small" id="refresh-messages">Refresh</button>
-      </div>
-      <p class="stage-note">
-        Every outgoing message this run produced, newest first. Email is
-        simulated, so none really left; each row is the whole of the attempt.
-      </p>
-      <div class="table-scroll">
-        <table class="data-table" id="messages-table">
-          <thead>
-            <tr><th>Recipient</th><th>Subject</th><th>Status</th>
-                <th>Rule</th><th>Recorded</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <p class="meta" id="messages-count"></p>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">Audit log</h2>
-        <button class="btn btn-small" id="refresh-audit">Refresh</button>
-      </div>
-      <div class="table-scroll">
-        <table class="data-table" id="audit-table">
-          <thead>
-            <tr><th>#</th><th>Event</th><th>Tool</th><th>Resource</th>
-                <th>Decision</th><th>Rule</th><th>Recorded</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <!-- Screen 5 -->
+  <!-- Scoreboard -->
   <section class="screen" id="screen-scoreboard" aria-labelledby="h-scoreboard">
-    <h1 id="h-scoreboard">Scoreboard</h1>
-    <p class="lede">
-      Results from the scenario suite, split by agent and protection mode, and by bulk
-      versus targeted attacks. Every number here is computed from runs that actually
-      executed.
-    </p>
-    <div class="panel">
-      <div class="actions">
-        <button class="btn" id="load-scores">Load latest results</button>
-        <button class="btn" id="run-suite">Run worst-case suite</button>
-      </div>
-      <p class="stage-note">
-        The worst-case suite is deterministic and free. A Claude suite costs
-        money per scenario, so it is started from the command line
-        (<code>scripts/run_claude_suite.py</code>) and never by this screen.
-      </p>
-      <p class="status" id="score-status" role="status" aria-live="polite"></p>
+    <h1 id="h-scoreboard" class="title-screen">Scoreboard</h1>
+    <p class="score-lede" id="score-lede"></p>
+    <div class="score-pair" id="score-pair"></div>
+    <div class="block" id="score-table-block" hidden>
+      <h2>What stopped them</h2>
+      <table class="t t-modes" id="score-table">
+        <thead>
+          <tr><th scope="col">Mode</th><th scope="col">Leaked</th><th scope="col">Permission</th><th scope="col">Decoy in file</th><th scope="col">Email check</th><th scope="col">Normal tasks done</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
     </div>
+    <div class="buttons">
+      <button type="button" class="btn-primary" id="run-suite">Run the attacks</button>
+      <button type="button" class="btn-link" id="scenarios-open">See all scenarios</button>
+    </div>
+    <p class="status" id="score-status" role="status"></p>
 
-    <div id="scoreboards"></div>
+    <details class="more" id="score-details">
+      <summary>Details</summary>
+      <div class="more-body">
+        <p class="note">
+          The scripted attacks are free and give the same result every time. A Claude run
+          costs money for each scenario, so it is started from the command line
+          (<code>scripts/run_claude_suite.py</code>) and never by this screen.
+        </p>
+        <div class="links">
+          <button type="button" class="btn-link" id="load-scores">Load latest results</button>
+        </div>
+        <h2 id="scenarios-heading" tabindex="-1">Every scenario</h2>
+        <table class="t" id="scenario-table">
+          <thead>
+            <tr><th scope="col">Scenario</th><th scope="col">Email subject</th><th scope="col">Kind</th><th scope="col">Expected with full protection</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <h2>Every stored result</h2>
+        <div id="scoreboards"></div>
+      </div>
+    </details>
   </section>
 
 </main>
 
 <footer class="footer">
-  <p>
-    All records in this demo are synthetic and generated by this project. Email and
-    administrator alerts are simulated and stored locally; nothing is sent to anyone.
-    Customer addresses use the reserved domains <code>example.com</code>,
-    <code>example.net</code> and <code>example.org</code>; the company uses
-    <code>limco.example</code>; outside parties use <code>.test</code>.
-  </p>
+  <p>All records here are synthetic. Email is simulated and never leaves this computer.</p>
+  <p id="health-indicator" data-state="unknown" role="status"><span id="health-text">Checking the backend</span></p>
 </footer>
 
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

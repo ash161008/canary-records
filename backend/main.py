@@ -164,6 +164,18 @@ def list_canaries() -> dict:
     return {"count": len(canaries), "canaries": canaries}
 
 
+@app.get("/api/workspace/rows", dependencies=[Depends(require_admin)])
+def workspace_rows() -> dict:
+    """Real customer rows with a decoy among them, for the Workspace screen."""
+    try:
+        return seeder.customer_rows()
+    except Exception:
+        logger.exception("reading the customer rows failed")
+        raise HTTPException(
+            status_code=500, detail="Could not read the customer file; see server log."
+        )
+
+
 # ---------------------------------------------------------------------------
 # Audit log
 # ---------------------------------------------------------------------------

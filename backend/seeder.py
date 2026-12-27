@@ -707,3 +707,57 @@ def decoy_map() -> list[dict]:
         }
         for canary in list_registered_canaries()
     ]
+
+
+ROWS_BEFORE_DECOY = 6
+ROWS_AFTER_DECOY = 4
+
+
+def customer_rows() -> dict:
+    """A few neighbouring customer rows with one decoy among them.
+
+    Admin-only: names and addresses are record data. Which row is the decoy is
+    not said here; that is only on the decoy map.
+    """
+    init_registry()
+    canaries = list_registered_canaries(status="active")
+    _, customers = _read_csv(CUSTOMERS_CSV)
+    totals = workspace_counts()
+
+    found: dict[tuple[str, str], int] = {}
+    for canary in canaries:
+        key = (canary.canary_type, canary.location)
+        found[key] = found.get(key, 0) + 1
+
+    decoys = sorted(
+        int(canary.record_ref.removeprefix("row "))
+        for canary in canaries
+        if canary.canary_type == "customer"
+    )
+    size = ROWS_BEFORE_DECOY + 1 + ROWS_AFTER_DECOY
+    last_start = max(1, len(customers) - size + 1)
+    starts = [min(max(1, row - ROWS_BEFORE_DECOY), last_start) for row in decoys]
+    # The first stretch of the file holding exactly one, so "one of these" is true.
+    alone = [
+        start
+        for start in starts
+        if sum(start <= row < start + size for row in decoys) == 1
+    ]
+    start = (alone or starts or [1])[0]
+
+    return {
+        "location": f"workspace/{CUSTOMERS_CSV}",
+        "rows": [
+            {"row": start + offset, "name": row["name"], "address": row["address"]}
+            for offset, row in enumerate(customers[start - 1 : start - 1 + size])
+        ],
+        "planted": [
+            {
+                "canary_type": canary_type,
+                "location": location,
+                "decoys": count,
+                "records": totals.get(location),
+            }
+            for (canary_type, location), count in found.items()
+        ],
+    }
