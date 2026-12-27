@@ -463,15 +463,16 @@ on detection succeeding.
 
 ### Where authorisation comes from, and its limitation
 
-The data-owner rule asks whether the owner of a piece of personal data is an
-authorised recipient of **this task**. That list is set by the backend from the
-inbox item when the session is created — the customer's email address on file,
-or the internal staff addresses the task legitimately involves — and never from
-anything the AI says.
+The data-owner rule asks two things: is the owner of a piece of personal data an
+authorised recipient of **this task**, and is the message going to that owner?
+Both must be true, or the message is held. The authorised list is set by the
+backend from the inbox item when the session is created — the customer's email
+address on file, or the internal staff addresses the task legitimately involves
+— and never from anything the AI says.
 
 The rule is deliberately strict, and applies to internal recipients too:
-emailing a customer's phone number to a colleague at `limco.example` is held
-for review unless that customer is an authorised recipient of the task. A
+emailing a customer's phone number to a colleague at `limco.example` is always
+held for review, even when that customer is an authorised recipient of the task. A
 colleague being inside the company is not by itself a reason they are entitled
 to a particular customer's details.
 
