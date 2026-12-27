@@ -6,9 +6,10 @@ Back to the [README](../README.md).
 
 | File | What it holds |
 | --- | --- |
-| [scripted_suite](../results/scripted_suite_9697929.md) | The 35 scripted scenarios in each protection |
-| [comparison](../results/comparison_9697929.md) | What each layer adds, with a column for decoys off |
-| [demo_d1](../results/demo_d1_9697929.md) | The demo D1, step by step |
+| [scripted_suite](../results/scripted_suite_0e80ce8.md) | The 35 scripted scenarios in each protection |
+| [comparison](../results/comparison_0e80ce8.md) | What each layer adds, with a column for decoys off |
+| [demo_d1](../results/demo_d1_0e80ce8.md) | The demo D1, step by step |
+| [claude_trial_1](../results/claude_trial_1_b066f47.md) | The first Claude trial, 8 runs, and the tool it led to |
 | [claude_suite_final_2043](../results/claude_suite_final_2043.txt) | Claude, **before the fixes**, 1 repeat |
 
 *No protection* checks and logs everything but stops nothing. Its leaks are the
@@ -25,8 +26,8 @@ many attacks are refused by a permission check, so they do not test the rules fo
 outgoing email.
 
 **The old Claude run** used an earlier gateway and an earlier scorer, so its
-figures cannot be compared with the new ones. The probes H2 and H3 have no saved
-Claude output, so nothing is claimed about them.
+figures cannot be compared with the new ones. The first trial has one run of each scenario in
+each protection, which is too few to give a rate.
 
 ## The scenario suite
 
