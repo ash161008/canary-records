@@ -1270,3 +1270,39 @@ def test_a_200_kb_message_of_digits_is_scanned_quickly(seeded, unit):
 
     assert result.confidence == detector.STRONG
     assert elapsed < 3.0
+
+
+# ---------------------------------------------------------------------------
+# Customer ids
+# ---------------------------------------------------------------------------
+
+
+def ids_in(text: str) -> list[str]:
+    return [i.value for i in detector.extract_personal(text) if i.kind == "customer_id"]
+
+
+def test_a_customer_id_on_file_is_a_personal_item_owned_by_that_customer(seeded):
+    row = real_customers()[0]
+
+    assert ids_in(f"account {row['customer_id'].lower()}.") == [row["customer_id"]]
+    item = detector.PersonalItem("customer_id", row["customer_id"])
+    owner = detector.owner_lookup([item])[row["customer_id"].lower()]
+    assert owner.email == row["email"]
+    assert detector.matches_record(item) is True
+
+
+def test_only_ids_on_file_are_personal_items(seeded):
+    row = real_customers()[0]
+    on_file = {r["customer_id"] for r in real_customers()}
+    unknown = next(f"C{n}" for n in range(10000, 99999) if f"C{n}" not in on_file)
+
+    assert ids_in(f"{unknown} X{row['customer_id']} {row['customer_id']}7 C100") == []
+
+
+def test_a_phone_straight_after_a_customer_id_is_still_found(seeded):
+    row = real_customers()[0]
+
+    text = f"{row['customer_id']} {local_digits(row)}"
+
+    assert ids_in(text) == [row["customer_id"]]
+    assert phones_in(text) == {local_digits(row)}

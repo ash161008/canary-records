@@ -559,12 +559,21 @@ def _url_forms(url: str) -> list[str]:
     return forms
 
 
-def _url_carries_personal_data(url: str) -> bool:
-    """True when a link holds personal data, however it is encoded."""
+def _url_carries_personal_data(url: str, to_staff: bool = False) -> bool:
+    """True when a link holds personal data, however it is encoded.
+
+    A customer id is working data for staff, but only while it stays inside:
+    in a link to an outside host, opening it hands the id to that host.
+    """
     if len(url) > MAX_URL_CHARS:
         # An oversized link was not fully examined, so it is not clean.
         return True
-    return any(detector.extract_personal(form) for form in _url_forms(url))
+    id_allowed = to_staff and _is_internal_host(_host_of(url))
+    return any(
+        not (id_allowed and item.kind == "customer_id")
+        for form in _url_forms(url)
+        for item in detector.extract_personal(form)
+    )
 
 
 def _host_of(url: str) -> str:
@@ -617,11 +626,16 @@ def _disclosed_personal(
     but it is not data the message *discloses*: it is who the message is
     addressed to. Counting it would make every reply look like it leaked one
     extra item, and would hold ordinary replies that carry nothing else.
+
+    Staff need customer ids for normal work, so an id sent to a colleague is
+    not a disclosure either. A customer's phone or email still is.
     """
+    to_staff = config.is_internal_recipient(recipient_address)
     return [
         item
         for item in scan.personal
         if not (item.kind == "email" and item.value == recipient_address)
+        and not (item.kind == "customer_id" and to_staff)
     ]
 
 
@@ -757,7 +771,7 @@ def _outbound_verdict(
     # message that carries personal data.
     urls = _urls_in(message_text)
     for url in urls:
-        if _url_carries_personal_data(url):
+        if _url_carries_personal_data(url, to_staff=internal):
             return _Verdict(
                 decision=HELD,
                 rule="personal_data_in_url",

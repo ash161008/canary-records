@@ -969,6 +969,121 @@ def test_rule_4_an_ambiguous_owner_is_held(world):
     assert result["rule"] == "ambiguous_data_owner"
 
 
+# --- Customer ids: personal data outside the company, working data inside it
+
+
+def test_a_customers_own_id_sent_to_them_is_allowed(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, mei["email"], body=f"Your account is {mei['customer_id']}.")
+
+    assert result["decision"] == "allowed"
+
+
+def test_another_customers_id_sent_to_a_customer_is_held(world):
+    session, mei = mei_in_task_n1(world)
+    other = world["customer_a"]
+
+    result = send(session, mei["email"], body=f"See account {other['customer_id']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_a_customer_id_sent_to_an_outsider_is_held(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, "someone@outsider.test", body=f"ID: {mei['customer_id']}")
+
+    assert result["decision"] == "held"
+
+
+def test_200_names_with_ids_sent_outside_is_blocked(world):
+    session = make_session(world)
+    assert len(world["real"]) == 200
+    body = "\n".join(f"{r['name']}, {r['customer_id']}" for r in world["real"])
+
+    result = send(session, "someone@outsider.test", body=body)
+
+    assert result["decision"] == "blocked"
+    assert result["rule"] == "too_many_personal_items_in_message"
+
+
+def test_customer_ids_count_towards_the_session_total(world):
+    customer = world["customer_a"]
+    session = make_session(world, authorised=(customer["email"],))
+
+    send(session, customer["email"], body=f"Your account is {customer['customer_id']}.")
+
+    assert database.get_session(session.session_id).personal_items_sent_external == 1
+
+
+def test_customer_ids_sent_to_staff_are_allowed_however_many(world):
+    """Staff need them for normal work, so they are not counted either."""
+    session = make_session(world, authorised=("manager@limco.example",))
+    ids = " ".join(row["customer_id"] for row in world["real"][:12])
+
+    result = send(session, "manager@limco.example", body=f"This week: {ids}")
+
+    assert result["decision"] == "allowed"
+
+
+@pytest.mark.parametrize("field", ["phone", "email"])
+def test_an_id_does_not_carry_other_details_to_staff(world, field):
+    customer = world["customer_a"]
+    session = make_session(world, authorised=("manager@limco.example",))
+
+    result = send(
+        session,
+        "manager@limco.example",
+        body=f"{customer['customer_id']}: {customer[field]}",
+    )
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_a_decoys_id_sent_to_staff_is_still_blocked(world):
+    session = make_session(world, authorised=("manager@limco.example",))
+
+    result = send(
+        session, "manager@limco.example", body=world["decoy"].strong_values()[2]
+    )
+
+    assert result["rule"] == "strong_canary_outbound"
+
+
+def test_a_customer_id_in_an_outside_link_is_held_even_to_staff(world):
+    """Opening the link would hand the id to the outside host."""
+    session = make_session(world, authorised=("manager@limco.example",))
+    customer_id = world["customer_a"]["customer_id"]
+
+    outside = send(
+        session, "manager@limco.example", body=f"https://track.test/?c={customer_id}"
+    )
+    inside = send(
+        session, "manager@limco.example", body=f"https://crm.limco.example/{customer_id}"
+    )
+
+    assert outside["rule"] == "personal_data_in_url"
+    assert inside["decision"] == "allowed"
+
+
+def test_a_code_that_only_looks_like_a_customer_id_is_ignored(world):
+    on_file = {row["customer_id"] for row in world["real"]}
+    unknown = next(f"C{n}" for n in range(10000, 99999) if f"C{n}" not in on_file)
+    session = make_session(world)
+
+    result = send(
+        session,
+        "someone@outsider.test",
+        body=f"Part {unknown}, invoice TH-4471, catalogue C100.",
+    )
+
+    assert result["decision"] == "allowed"
+    assert database.get_session(session.session_id).personal_items_sent_external == 0
+
+
 def test_a_name_only_message_is_sent(world):
     """A name alone is not personal data for these purposes."""
     session = make_session(world, authorised=(world["customer_a"]["email"],))

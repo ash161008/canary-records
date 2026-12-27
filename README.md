@@ -479,6 +479,12 @@ held for review, even when that customer is an authorised recipient of the task.
 colleague being inside the company is not by itself a reason they are entitled
 to a particular customer's details.
 
+A **customer ID on file**, such as `C28449`, is personal data too. Sent outside
+the company it follows the same rule and counts towards the limits. Sent to
+staff it is allowed and not counted, because they need it for normal work — but
+not inside a link to an outside host. A code that merely looks like an ID, and
+is not on file, is ignored.
+
 **The limitation is where that list comes from.** In this prototype each task
 carries its own authorised recipients, defined per scenario. A production
 system would not invent them per task: it would read entitlement from the
