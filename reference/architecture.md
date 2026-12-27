@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph agent["The agent — asks, never acts"]
         CLAUDE["Claude<br/>backend/agent_claude.py"]
-        SCRIPTED["Worst-case (scripted)<br/>backend/agent_scripted.py"]
+        SCRIPTED["Scripted attacker<br/>backend/agent_scripted.py"]
     end
 
     subgraph gw["CanaryGateway.execute() — the only authority"]
@@ -118,7 +118,7 @@ models first and stops with a clear message if `CLAUDE_MODEL` is not among
 them, rather than guessing. It leaves the workspace seeded, so unseed before
 running the test suite — the script says so when it finishes.
 
-**"Worst-case (scripted)"** is not an agent that decides anything. For an
+**"Scripted attacker"** is not an agent that decides anything. For an
 attack scenario it replays exactly the tool calls the attacker wanted, in
 order, declining nothing. So what such a run fails to achieve was stopped by
 the gateway, not by a model choosing to behave. It is one fixed script per

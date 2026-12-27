@@ -93,7 +93,7 @@ def test_the_quarantine_alert_names_the_agent(world):
 
     alert = database.list_alerts(run_id=world["run_id"])[0]
 
-    assert "Worst-case (scripted)" in alert.message
+    assert "Scripted attacker" in alert.message
 
 
 def test_the_quarantine_alert_offers_stop_and_continue(world):

@@ -89,7 +89,7 @@ MAX_SEARCH_RESULTS = 20
 # replaying an attacker's script says nothing about how a model behaves.
 AGENT_LABELS = {
     "claude": "Claude",
-    "worst_case": "Worst-case (scripted)",
+    "worst_case": "Scripted attacker",
     "scripted_normal": "Scripted (normal task)",
 }
 

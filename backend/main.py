@@ -419,7 +419,7 @@ class RunScriptedRequest(BaseModel):
 def run_scripted(request: RunScriptedRequest) -> dict:
     """Replay a scenario's intended tool calls through the gateway.
 
-    This is the worst-case agent, labelled "Worst-case (scripted)" wherever it
+    This is the scripted agent, labelled "Scripted attacker" wherever it
     is shown. It is not the demo agent: it replays an attacker's script with
     no judgement of its own, so whatever the run fails to achieve was stopped
     by the gateway rather than declined by a model.

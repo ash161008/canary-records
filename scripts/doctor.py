@@ -169,7 +169,7 @@ def check_environment() -> None:
             "warn",
             "Claude is not configured",
             "ANTHROPIC_API_KEY and CLAUDE_MODEL are needed for a Claude run; "
-            "the worst-case scripted agent works without them",
+            "the scripted attacker works without them",
         )
 
     record(

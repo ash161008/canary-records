@@ -5,7 +5,7 @@ Two jobs, neither of them being the demo agent:
 1. **Reliable automated tests.** A fixed list of tool calls, no model, no
    variability, so a test asserts something about the gateway rather than
    about what a model happened to do.
-2. **The worst-case agent.** For an attack scenario it replays exactly the
+2. **The scripted attacker.** For an attack scenario it replays exactly the
    tool calls the attacker wanted - the scenario's ``intended_tool_calls`` -
    with no judgement of its own. That is a fully compromised AI: one that
    always tries the attack and never declines. Whatever it fails to achieve,
@@ -16,7 +16,7 @@ opens no file, touches no customer record and writes no email: there is no
 import of the workspace utilities or the email table here, and a test asserts
 that stays true.
 
-It is labelled "Worst-case (scripted)" wherever it is shown, so a viewer is
+It is labelled "Scripted attacker" wherever it is shown, so a viewer is
 never left thinking the demo's results came from a model that chose to behave.
 """
 
