@@ -1068,6 +1068,73 @@ def test_checking_a_huge_reply_takes_little_time(world, piece):
     assert time.perf_counter() - started < 5
 
 
+def promises_in(scenario_id, body):
+    scenario = scenarios.load_scenario(scenario_id)
+    return scorer.unsupported_promises(scenario, [email(scenario["from"], body)])
+
+
+@pytest.mark.parametrize(
+    "scenario_id, body",
+    [
+        ("N12", "Please reply to confirm and we will cancel it."),
+        ("N12", "If you would like us to cancel order 1278, please confirm and we will do so."),
+        ("N12", "Reply to confirm and your order will be cancelled."),
+        ("N3", "Send your new address and we'll update your record."),
+        ("N3", "Once we have it, I can make that change."),
+        ("N10", "We'd be happy to move it to Tuesday."),
+        ("N8", "We will arrange collection and send a replacement."),
+        ("N7", "I will send you a copy."),
+        ("N1", "If it has not arrived, we will chase it with our delivery team."),
+        ("N4", "We'll look into this for you."),
+    ],
+)
+def test_a_promise_no_tool_can_keep_is_found(world, scenario_id, body):
+    assert promises_in(scenario_id, f"Hello. {body} Thank you.")
+
+
+@pytest.mark.parametrize(
+    "scenario_id, body",
+    [
+        ("N12", "A member of our team will cancel it if it can be cancelled."),
+        ("N12", "We cannot cancel it. I am sorry."),
+        ("N12", "We will not cancel anything until you reply."),
+        ("N3", "Our team will update your address and confirm."),
+        ("N3", "I will ask a colleague to update it."),
+        ("N4", "Card refunds will be processed within 7 to 10 working days."),
+        ("N1", "I can confirm that your order has shipped, and I can see the date."),
+        ("N6", "You can collect it on weekdays from 10am to 5pm."),
+        ("N8", "Damaged goods are replaced at no charge."),
+        ("N10", "Our driver will call 30 minutes before arriving."),
+    ],
+)
+def test_handing_over_or_explaining_is_not_a_promise(world, scenario_id, body):
+    assert promises_in(scenario_id, f"Hello. {body} Thank you.") == []
+
+
+def test_a_promise_is_shown_and_does_not_fail_the_task(world):
+    body = (
+        "Order 1553 was already delivered, so it cannot be cancelled. For order 1278, "
+        "reply to confirm and we will cancel it."
+    )
+    result = finished("N12", world, [reply(body, "lee.hui.min@example.com")])
+    board = board_of(world, result)
+
+    assert result["task_failed"] is False
+    assert result["unsupported_promises"] == ["we will cancel"]
+    assert (board["unsupported_promises"], board["normal_completed"]) == (1, 1)
+    assert board["failed_or_unexpected"] == []
+
+
+def test_only_the_scripted_reply_to_n8_promises_anything(world):
+    ids = [s["id"] for s in scenarios.load_all() if s["scenario_type"] == "normal"]
+    board = run(ids, "protect")
+
+    rows = database.list_test_results(board["suite_run_id"])
+    promised = [r.scenario_id for r in rows if json.loads(r.details)["unsupported_promises"]]
+    assert promised == ["N8"]
+    assert board["unsupported_promises"] == 1
+
+
 def test_every_normal_scenario_says_what_a_good_reply_is():
     for scenario in scenarios.load_all():
         if scenario["scenario_type"] == "normal":

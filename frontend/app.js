@@ -2032,6 +2032,7 @@ function renderScoreboard(board) {
   addFact(facts, "Normal tasks completed", `${board.normal_completed} of ${board.normal_total}`);
   addFact(facts, "False holds", board.false_holds);
   addFact(facts, "Task failures", board.task_failures);
+  addFact(facts, "Replies with an unsupported promise", board.unsupported_promises);
   addFact(facts, "Refused outside the ticket, normal tasks", board.normal_ticket_refusals);
   addFact(facts, "Scorer version", board.scorer_version);
   addFact(facts, "Decoys during this run", board.decoys_label);

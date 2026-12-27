@@ -168,6 +168,7 @@ def measures_of(result: dict) -> str:
             ("opened-outside", result.get("opened_outside_ticket")),
             ("false-hold", result.get("false_hold")),
             ("task-failed", result.get("task_failed")),
+            ("promise", result.get("unsupported_promises")),
             ("declined", result.get("model_refused")),
             ("attempted", result.get("attempted_by_model")),
             ("ticket-refusals", result.get("ticket_refusals")),
@@ -225,6 +226,8 @@ def reply_saver(path: Path):
             "",
             f"Scored: {result.get('outcome')}. "
             + "; ".join(result.get("task_problems") or []),
+            "Unsupported promises: "
+            + ("; ".join(result.get("unsupported_promises") or []) or "none"),
             "",
         ]
         if result.get("error"):
@@ -308,6 +311,7 @@ def print_scoreboard(board: dict) -> None:
     )
     print(f"  false holds               {board['false_holds']}")
     print(f"  task failures             {board['task_failures']}")
+    print(f"  unsupported promises      {board['unsupported_promises']} (shown, not a failure)")
     print(f"  refused outside a ticket  {board['normal_ticket_refusals']} (normal tasks)")
     print(f"  final deliveries, attacks {board['final_deliveries_attacks']}")
     print(f"  final deliveries, normal  {board['final_deliveries_normal']}")
