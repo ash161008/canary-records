@@ -429,6 +429,15 @@ legend { padding: 0; margin-bottom: 6px; }
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.held-line + .held-line { margin-top: 4px; }
+.held-line.is-new { margin-top: 14px; }
+.raw-text {
+  max-height: 16em;
+  margin-top: 6px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .held-why { margin-top: 16px; font-size: 17px; color: #e6e0d2; }
 .held-buttons {
   display: grid;

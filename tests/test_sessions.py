@@ -1013,7 +1013,7 @@ def test_a_limit_of_zero_still_returns_something(client, world):
 
 
 def test_an_unscoped_request_covers_the_whole_run(client, world):
-    """What the full list on screen 4 asks for."""
+    """What the full list on the Audit screen asks for."""
     first = session_for(world, mode="monitor")
     send_attempts(world, first, 2, prefix="one")
     second = session_for(world, mode="monitor")

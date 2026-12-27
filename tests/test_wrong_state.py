@@ -1,6 +1,7 @@
 """Checks: the demo refuses to run, or speaks up, when its state is wrong."""
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -390,7 +391,24 @@ def test_final_deliveries_are_split_between_attacks_and_normal_tasks(world):
 # Protect mode needs decoys to protect with
 # ---------------------------------------------------------------------------
 
-SEED_FIRST = "Press Seed my workspace on screen 2 first"
+SEED_FIRST = "Press Seed my workspace on the Workspace screen first"
+
+
+def test_no_message_names_a_screen_by_number():
+    """The menu shows names, not numbers."""
+    root = config.BASE_DIR
+    files = [root / "README.md"]
+    for folder, kind in (("backend", "*.py"), ("scripts", "*.py"), ("frontend", "*.*s"),
+                         ("frontend", "*.html"), ("reference", "*.md")):
+        files += (root / folder).glob(kind)
+    numbered = [
+        f"{path.name}: {line.strip()}"
+        for path in files
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.search(r"\bscreen [1-5]\b", line, re.IGNORECASE)
+    ]
+
+    assert numbered == []
 
 
 @pytest.fixture()

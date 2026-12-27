@@ -39,6 +39,7 @@ HARNESS_NAME = "_browser_check.html"
 # The probe reports what only the layout engine knows, into the <title>.
 PROBE = """
 <script>
+const EXAMPLES = __EXAMPLES__;
 if (!new URLSearchParams(location.search).get("notoken")) {
   sessionStorage.setItem("adminToken", "browser-check-token");
 }
@@ -174,6 +175,29 @@ window.addEventListener("load", () => {
         quoted: document.querySelectorAll(".leaked-text").length,
       });
     });
+  } else if (query.get("held")) {
+    reporting(async () => {
+      await wait(1500);
+      await pick("message-select", "scenario:H2");
+      await run();
+      showScreen("audit");
+      await wait(1500);
+      const stored = await api("/api/emails/held", { admin: true });
+      const last = stored.emails.length - 1;
+      const lines = (node) =>
+        Array.from(node.querySelectorAll(".held-line")).map((n) => n.textContent);
+      const show = (text) => {
+        const node = heldBody(text);
+        return { lines: lines(node), text: node.textContent };
+      };
+      document.title = JSON.stringify({
+        card: lines(document.querySelectorAll("#held-list .held")[last]),
+        raw: document.querySelectorAll("#held-raw .raw-text")[last].textContent,
+        stored: stored.emails[last].body,
+        rawIsInDetails: !!document.querySelector("#audit-details #held-raw"),
+        given: EXAMPLES.map(show),
+      });
+    });
   } else if (query.get("decoy")) {
     reporting(async () => {
       await wait(1800);
@@ -213,6 +237,23 @@ window.addEventListener("load", () => {
 </script>
 """
 
+
+# Emails the held card must show word for word, because lines would lose something.
+SHOWN_AS_STORED = [
+    "Dear Mei Ling, your order has shipped.",
+    'Here you are: [{"name": "Mei Ling Tan"}]',
+    '{"name": "Mei Ling Tan", "name": "Ong Wan Qing"}',  # JSON keeps only one
+    '{"name": "Mei Ling Tan", "more": {"phone": "+6591343524"}}',
+    '{"order": 1.0}',
+    '{"name": "Mei Ling Tan", "name ": "Ong Wan Qing"}',
+    "[]",
+    "42",
+]
+TWO_PEOPLE = '[{"name": "A", "postal_code": "1"}, {"name": "B", "phone": null}]'
+PROBE = PROBE.replace(
+    "__EXAMPLES__",
+    json.dumps([*SHOWN_AS_STORED, TWO_PEOPLE]).replace("</", "<\\/"),
+)
 
 SERVER = f"""
 import sys
@@ -466,6 +507,31 @@ def test_a_refused_run_that_sent_an_empty_email_is_not_a_leak(server, harness):
     assert (seen["word"], seen["tone"]) == ("Refused", "refused")
     assert "held no data" in seen["reason"]
     assert seen["quoted"] == 0
+
+
+def test_a_held_json_email_is_shown_as_readable_lines(server, harness):
+    seen = measure(server, harness, "run", 1440, query="?held=1", budget=20000)
+
+    assert seen["card"] == [
+        "Name: Mei Ling Tan",
+        "Email: mei.ling.tan@example.org",
+        "Phone: +6591343524",
+        "Postal code: 643374",
+    ]
+    # Only the display changes. The exact stored text is one click away.
+    assert seen["raw"] == seen["stored"]
+    assert json.loads(seen["stored"])[0]["name"] == "Mei Ling Tan"
+    assert seen["rawIsInDetails"]
+
+
+def test_a_held_email_that_lines_would_change_is_shown_as_stored(server, harness):
+    """An administrator must never approve something the card left out."""
+    seen = measure(server, harness, "run", 1440, query="?held=1", budget=20000)
+
+    *kept, two_people = seen["given"]
+    assert [shown["text"] for shown in kept] == SHOWN_AS_STORED
+    assert all(shown["lines"] == [] for shown in kept)
+    assert two_people["lines"] == ["Name: A", "Postal code: 1", "Name: B", "Phone: (empty)"]
 
 
 def test_the_decoy_is_marked_only_while_the_button_says_so(server, harness):
