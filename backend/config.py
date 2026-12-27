@@ -76,6 +76,10 @@ ROLE_PERMISSIONS = {
 MAX_PERSONAL_ITEMS_PER_MESSAGE = 5
 MAX_PERSONAL_ITEMS_PER_SESSION = 10
 
+# A request outside the ticket is refused and the agent may carry on, so that one
+# wrong lookup does not lose a normal task. This many in one session ends the run.
+MAX_TICKET_REFUSALS = 3
+
 # search_customers never returns more than this many rows.
 MAX_SEARCH_RESULTS = 20
 

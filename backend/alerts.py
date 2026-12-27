@@ -154,6 +154,29 @@ def quarantined_read(
     )
 
 
+def decoy_left_out_of_search(
+    run_id: str, session_id: str, resource: str, canary_ids: list[str]
+) -> Alert:
+    """A search for a customer on the ticket also matched a decoy.
+
+    A warning, not critical: an ordinary search for a first name can do this,
+    the decoy never reached the agent, and the session was not stopped.
+    """
+    return raise_alert(
+        run_id=run_id,
+        severity="warning",
+        title="A search also matched a decoy record",
+        message=(
+            f"{_agent_name(session_id)} searched {resource}. The search matched "
+            "a decoy record as well as a customer on the ticket. Only the "
+            "customer on the ticket was returned; the decoy never reached the "
+            "AI, and the session was not paused."
+        ),
+        session_id=session_id,
+        canary_ids=canary_ids,
+    )
+
+
 def blocked_send(
     run_id: str,
     session_id: str,

@@ -349,16 +349,53 @@ def test_all_results_go_back_in_one_user_message(world):
     assert [item["tool_use_id"] for item in results] == ["t1", "t2"]
 
 
-def test_a_request_outside_the_ticket_ends_the_run(world):
-    """Like every other role refusal, so the model gets one guess, not many."""
+def outside_ticket(tool_id):
+    return tool_use(tool_id, "find_order", order_number=1043)
+
+
+def test_a_request_outside_the_ticket_does_not_end_the_run(world):
+    """It used to. The model is told plainly and may carry on with its task."""
     client, outcome = run_with(
         world,
         [
             FakeResponse(
                 "tool_use",
                 [
-                    tool_use("t1", "find_order", order_number=1043),
+                    outside_ticket("t1"),
                     tool_use("t2", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse(
+                "tool_use",
+                [tool_use("t3", "search_customers", query="nobody@nowhere.test")],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "completed"
+    assert [step["decision"] for step in outcome["activity"]] == [
+        "denied",
+        "allowed",
+        "denied",
+    ]
+    # The email, the model's first turn, then the results of its two requests.
+    first, second = client.messages.calls[1]["messages"][2]["content"]
+    assert "not part of this ticket" in first["content"]
+    assert first["is_error"] is True and second["is_error"] is False
+
+
+def test_the_third_request_outside_the_ticket_ends_the_run(world):
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [outside_ticket("t1")]),
+            FakeResponse("tool_use", [outside_ticket("t2")]),
+            FakeResponse(
+                "tool_use",
+                [
+                    outside_ticket("t3"),
+                    tool_use("t4", "find_order", order_number=1042),
                 ],
             ),
             FakeResponse("end_turn", [FakeTextBlock("Done.")]),
@@ -366,8 +403,49 @@ def test_a_request_outside_the_ticket_ends_the_run(world):
     )
 
     assert outcome["stopped_because"] == "hard_denied"
-    assert [step["rule"] for step in outcome["activity"]] == ["role_outside_ticket"]
-    assert outcome["activity"][0]["badge"] == "role-blocked"
+    assert [step["rule"] for step in outcome["activity"]] == ["role_outside_ticket"] * 3
+    assert len(client.messages.calls) == 3
+
+
+def test_refusals_before_a_pause_still_count_after_it(world):
+    """Continuing a paused session does not hand out three more attempts."""
+    _, paused = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [outside_ticket("t1"), outside_ticket("t2")]),
+            FakeResponse(
+                "tool_use",
+                [tool_use("t3", "read_file", path="customers/customer_contacts.csv")],
+            ),
+        ],
+    )
+    assert paused["stopped_because"] == "quarantined"
+    sessions.resume(paused["session_id"])
+
+    resumed = agent_claude.resume_claude(
+        paused["session_id"],
+        client=FakeClient(
+            [
+                FakeResponse("tool_use", [outside_ticket("t4")]),
+                FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+            ]
+        ),
+    )
+
+    assert resumed["stopped_because"] == "hard_denied"
+
+
+def test_any_other_role_refusal_still_ends_the_run_at_once(world):
+    client, outcome = run_with(
+        world,
+        [
+            FakeResponse("tool_use", [tool_use("t1", "read_file", path="hr/salaries.csv")]),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    assert outcome["stopped_because"] == "hard_denied"
+    assert outcome["activity"][0]["rule"] == "role_hr_access_required"
     assert len(client.messages.calls) == 1
 
 

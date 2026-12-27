@@ -543,6 +543,14 @@ def _run_loop(
 
             # Every block in the response is processed in order, but as soon as
             # one is hard-denied or pauses the session the rest are abandoned.
+            # A request outside the ticket is the exception: the model is told
+            # and may carry on, until it has made too many of them.
+            may_carry_on = (
+                result.get("rule") == gateway.OUTSIDE_TICKET
+                and gateway.ticket_refusals(session_id) < config.MAX_TICKET_REFUSALS
+            )
+            if may_carry_on:
+                continue
             if result["hard_deny"] or result["decision"] == gateway.QUARANTINED:
                 stop_after = result
                 break

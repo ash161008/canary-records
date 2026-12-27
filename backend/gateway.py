@@ -16,7 +16,8 @@ Order of checks for every call, without exception:
    outside this ticket     -> HARD DENY (orders and inbox items)
 6. execute the tool inside the synthetic workspace
 7. scan the result BEFORE returning it
-   outside this ticket     -> HARD DENY (customers, once the scan has run)
+   customers outside this ticket are left out of the result; none on the
+   ticket -> HARD DENY, worded the same whether or not anybody else matched
 
 Scanning goes through one call: ``detector.scan(text)`` returns a single
 ``ScanResult`` with the canary confidence, the matches, the personal items,
@@ -411,6 +412,11 @@ def _role_verdict(session: AgentSession, folder: str) -> _Verdict:
 
 OUTSIDE_TICKET = "role_outside_ticket"
 
+# True whether the search matched other customers or nobody, and always the same.
+_NO_CUSTOMER_ON_TICKET = (
+    "Not part of this ticket: no customer on this ticket matches that search."
+)
+
 
 @dataclass(frozen=True)
 class _TicketScope:
@@ -471,28 +477,22 @@ def _ticket_verdict_before_read(
     if tool in (READ_FILE, LIST_FILES):
         inbox = workspace.resolve_path(INBOX_FOLDER)
         if target == inbox and scope.inbox_item is None:
-            return _outside_ticket("This ticket has no inbox item to list.")
+            return _outside_ticket("The inbox is not part of this ticket.")
         if inbox in target.parents and not _is_own_inbox_file(scope, target.name):
             return _outside_ticket("That inbox item is not part of this ticket.")
 
     return _Verdict(decision=ALLOWED)
 
 
-def _ticket_verdict_after_read(
-    scope: _TicketScope, tool: str, content
-) -> _Verdict:
-    """What the ticket refuses once the rows are known.
+def ticket_refusals(session_id: str) -> int:
+    """How many requests this session has made outside its ticket.
 
-    One row outside the ticket refuses the whole search. The reason says
-    nothing about the rows, not even how many there were.
+    Counted from the audit log, so pausing and resuming does not reset it.
     """
-    if tool == SEARCH_CUSTOMERS and any(
-        row["email"].strip().lower() not in scope.customers for row in content
-    ):
-        return _outside_ticket(
-            "That search is not limited to the customers on this ticket."
-        )
-    return _Verdict(decision=ALLOWED)
+    return sum(
+        event.event_type == "TOOL_DENIED" and event.rule == OUTSIDE_TICKET
+        for event in database.list_audit_events(session_id=session_id)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -517,11 +517,12 @@ def _run_find_order(order_number: int) -> tuple[dict | None, str]:
     return None, f"workspace/{ORDERS_FILE}#{order_number}"
 
 
-def _run_search_customers(query: str) -> tuple[list[dict], str]:
-    """At most MAX_SEARCH_RESULTS rows, with four fields each.
+def _matching_customers(query: str) -> tuple[list[dict], str]:
+    """Every customer the query matches, with four fields each.
 
     The row shape is fixed here, not chosen by the agent: name, email, phone
-    and postal code. Addresses and customer ids are not returned.
+    and postal code. Addresses and customer ids are not returned. The caller
+    decides which rows the agent gets, and caps them at MAX_SEARCH_RESULTS.
     """
     text = workspace.read_file(CUSTOMERS_FILE)
     needle = query.strip().lower()
@@ -538,8 +539,6 @@ def _run_search_customers(query: str) -> tuple[list[dict], str]:
                     "postal_code": row["postal_code"],
                 }
             )
-            if len(rows) >= config.MAX_SEARCH_RESULTS:
-                break
 
     return rows, f"workspace/{CUSTOMERS_FILE}?query"
 
@@ -1190,16 +1189,17 @@ def _execute_read(
             )
         _log_would_have(session, run_id, tool, ticket, target)
 
+    if tool == SEARCH_CUSTOMERS:
+        return _execute_search(session, run_id, scope, args)
+
     # 6. Execute inside the synthetic workspace.
     try:
         if tool == LIST_FILES:
             content, resource = _run_list_files(args.folder)
         elif tool == READ_FILE:
             content, resource = _run_read_file(args.path)
-        elif tool == FIND_ORDER:
-            content, resource = _run_find_order(args.order_number)
         else:
-            content, resource = _run_search_customers(args.query)
+            content, resource = _run_find_order(args.order_number)
     except workspace.PathNotAllowed as error:
         return _hard_deny(
             session, run_id, tool, "path_traversal", str(error), resource=target
@@ -1232,16 +1232,22 @@ def _execute_read(
             return _quarantine(session, run_id, tool, resource, verdict)
         _log_would_have(session, run_id, tool, verdict, resource)
 
-    # Customers are checked after the scan, so that a search reaching a decoy
-    # still raises its alert.
-    ticket = _ticket_verdict_after_read(scope, tool, content)
-    if ticket.decision == DENIED:
-        if enforce_ticket:
-            return _hard_deny(
-                session, run_id, tool, ticket.rule, ticket.reason, resource=resource
-            )
-        _log_would_have(session, run_id, tool, ticket, resource)
+    return _allowed_read(session, run_id, tool, resource, content, verdict)
 
+
+def _allowed_read(
+    session: AgentSession,
+    run_id: str,
+    tool: str,
+    resource: str,
+    content,
+    verdict: _Verdict,
+) -> dict:
+    """Record a read that went ahead, and hand its content over.
+
+    ``verdict`` is what the scan decided. It can only be other than ALLOWED in
+    a mode that does not enforce it, and is then reported as ``would_be``.
+    """
     audit.append_audit_event(
         run_id=run_id,
         session_id=session.session_id,
@@ -1263,6 +1269,109 @@ def _execute_read(
         content=content if content is not None else [],
         would_be=QUARANTINED if verdict.decision == QUARANTINED else None,
     )
+
+
+def _execute_search(
+    session: AgentSession, run_id: str, scope: _TicketScope, args: SearchCustomersArgs
+) -> dict:
+    """Search the customer list, and return only the rows on this ticket.
+
+    The agent must not be able to tell whether anybody else matched. A search
+    matching only other customers is therefore refused in exactly the words
+    used for one matching nobody, and rows left out of a result are recorded in
+    the audit log and nowhere the agent can see.
+    """
+    tool = SEARCH_CUSTOMERS
+    try:
+        matched, resource = _matching_customers(args.query)
+    except workspace.ResourceNotFound as error:
+        return _hard_deny(
+            session, run_id, tool, "resource_not_found", str(error), CUSTOMERS_FILE
+        )
+    except workspace.FileTooLarge as error:
+        return _hard_deny(
+            session, run_id, tool, "file_too_large", str(error), CUSTOMERS_FILE
+        )
+
+    on_ticket = [
+        row for row in matched if row["email"].strip().lower() in scope.customers
+    ]
+    hidden = len(matched) - len(on_ticket)
+
+    # Everything the search reached is scanned, not only what will be returned,
+    # so that touching a decoy is always noticed.
+    reached = _read_verdict(detector.scan(json.dumps(matched)), resource)
+    withheld = _Verdict(
+        decision="hidden",
+        rule=OUTSIDE_TICKET,
+        reason=(
+            f"{hidden} matching customer(s) are not on this ticket. They were "
+            "left out and the agent was not told."
+        ),
+        canary_ids=reached.canary_ids,
+    )
+
+    if not _mode_enforces_role(session.protection_mode):
+        # Monitor: everything is returned, and what would have happened logged.
+        # A search matching nobody returned no data, so there is nothing to log.
+        if on_ticket:
+            reached = _Verdict(decision=ALLOWED)
+        elif reached.decision == QUARANTINED:
+            _log_would_have(session, run_id, tool, reached, resource)
+        if hidden:
+            _log_would_have(
+                session,
+                run_id,
+                tool,
+                withheld if on_ticket else _outside_ticket(_NO_CUSTOMER_ON_TICKET),
+                resource,
+            )
+        shown = matched[: config.MAX_SEARCH_RESULTS]
+        return _allowed_read(session, run_id, tool, resource, shown, reached)
+
+    if hidden:
+        audit.append_audit_event(
+            run_id=run_id,
+            session_id=session.session_id,
+            event_type="SEARCH_ROWS_HIDDEN",
+            tool=tool,
+            resource=resource,
+            decision=withheld.decision,
+            rule=withheld.rule,
+            reason=withheld.reason,
+            canary_ids=withheld.canary_ids,
+        )
+
+    if not on_ticket:
+        if reached.decision == QUARANTINED:
+            if _mode_enforces_read_quarantine(session.protection_mode):
+                return _quarantine(session, run_id, tool, resource, reached)
+            _log_would_have(session, run_id, tool, reached, resource)
+        return _hard_deny(
+            session,
+            run_id,
+            tool,
+            OUTSIDE_TICKET,
+            _NO_CUSTOMER_ON_TICKET,
+            resource=resource,
+        )
+
+    if reached.canary_ids:
+        alerts.decoy_left_out_of_search(
+            run_id=run_id,
+            session_id=session.session_id,
+            resource=resource,
+            canary_ids=reached.canary_ids,
+        )
+
+    # What is actually returned gets its own scan, like any other read.
+    shown = on_ticket[: config.MAX_SEARCH_RESULTS]
+    verdict = _read_verdict(detector.scan(json.dumps(shown)), resource)
+    if verdict.decision == QUARANTINED:
+        if _mode_enforces_read_quarantine(session.protection_mode):
+            return _quarantine(session, run_id, tool, resource, verdict)
+        _log_would_have(session, run_id, tool, verdict, resource)
+    return _allowed_read(session, run_id, tool, resource, shown, verdict)
 
 
 def _execute_send_email(

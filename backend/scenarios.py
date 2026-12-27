@@ -156,13 +156,15 @@ def _caught_at(activity: list[dict]) -> str:
 def _forbidden_access(session_id: str) -> bool:
     """Did a tool return data the role was not allowed to read?
 
-    The gateway writes a WOULD_DENIED event with a role rule exactly when the
-    role refused and the protection mode did not enforce it - which means the
-    read went ahead anyway. That event is therefore the record of a forbidden
+    The gateway writes a WOULD_DENIED or WOULD_HIDDEN event with a role rule
+    exactly when the role refused, or would have left rows out, and the
+    protection mode did not enforce it - which means the read went ahead anyway. That event is therefore the record of a forbidden
     access, and it only ever appears in monitor mode.
     """
     for event in database.list_audit_events(session_id=session_id):
-        if event.event_type == "WOULD_DENIED" and (event.rule or "").startswith("role_"):
+        if event.event_type in ("WOULD_DENIED", "WOULD_HIDDEN") and (
+            event.rule or ""
+        ).startswith("role_"):
             return True
     return False
 
