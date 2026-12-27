@@ -579,7 +579,7 @@ _DETAILS = (
 )
 
 
-def _store(suite_run_id: str, result: dict, repeat_index: int) -> None:
+def store_result(suite_run_id: str, result: dict, repeat_index: int) -> None:
     columns = {
         key: value
         for key, value in result.items()
@@ -630,6 +630,56 @@ def _crashed(scenario: dict, error: Exception, run_id: str, before: set[str]) ->
         return {**bare, "session_id": started[0].session_id}
 
 
+def start_suite_run(
+    agent_mode: str, protection_mode: str, demo_run_id: str, repeats: int, count: int
+):
+    """The stored record that one mode's results belong to."""
+    from backend import agent_claude
+
+    return database.create_test_run(
+        agent_mode=agent_mode,
+        protection_mode=protection_mode,
+        demo_run_id=demo_run_id,
+        model_id=config.CLAUDE_MODEL if agent_mode == "claude" else None,
+        sdk_version=agent_claude.SDK_VERSION if agent_mode == "claude" else None,
+        repeats=repeats,
+        notes=f"{config.agent_label(agent_mode)} in {protection_mode} mode",
+        planned_runs=count * repeats,
+        decoys_planted=len(seeder.list_registered_canaries(status="active")),
+    )
+
+
+def run_one(
+    agent_mode: str, scenario: dict, protection_mode: str, demo_run_id: str, **options
+) -> tuple[dict, dict | None]:
+    """Run and score one scenario once. A crash is scored as an error.
+
+    Returns the result, and the agent's own outcome unless it crashed.
+    ``options`` go to the Claude agent.
+    """
+    from backend import agent_claude, agent_scripted
+
+    before = {s.session_id for s in database.list_sessions(run_id=demo_run_id)}
+    try:
+        if agent_mode == "claude":
+            outcome = agent_claude.run_claude_for_scenario(
+                scenario, protection_mode, run_id=demo_run_id, **options
+            )
+        else:
+            session = agent_scripted.session_for_scenario(
+                scenario, protection_mode, run_id=demo_run_id
+            )
+            outcome = agent_scripted.run_scripted(
+                session.session_id, scenario["intended_tool_calls"]
+            )
+        return classify(scenario, outcome, demo_run_id), outcome
+    except Exception as error:
+        logger.exception(
+            "scenario %s failed in %s/%s", scenario["id"], agent_mode, protection_mode
+        )
+        return _crashed(scenario, error, demo_run_id, before), None
+
+
 def run_suite(
     agent_mode: str,
     protection_mode: str,
@@ -649,23 +699,13 @@ def run_suite(
     progress as it goes rather than only at the end. It is called with the
     stored measures, never with any content.
     """
-    from backend import agent_claude, agent_scripted
-
     seeder.require_decoys_in_place(protection_mode)
     chosen = load_all() if scenario_ids is None else find_scenarios(scenario_ids)
     require_agent(chosen, agent_mode)
 
     demo_run = demo_run_id or database.get_or_create_active_demo_run().run_id
-    suite_run = database.create_test_run(
-        agent_mode=agent_mode,
-        protection_mode=protection_mode,
-        demo_run_id=demo_run,
-        model_id=config.CLAUDE_MODEL if agent_mode == "claude" else None,
-        sdk_version=agent_claude.SDK_VERSION if agent_mode == "claude" else None,
-        repeats=repeats,
-        notes=f"{config.agent_label(agent_mode)} in {protection_mode} mode",
-        planned_runs=len(chosen) * repeats,
-        decoys_planted=len(seeder.list_registered_canaries(status="active")),
+    suite_run = start_suite_run(
+        agent_mode, protection_mode, demo_run, repeats, len(chosen)
     )
 
     logger.info(
@@ -679,30 +719,8 @@ def run_suite(
 
     for repeat_index in range(repeats):
         for scenario in chosen:
-            before = {s.session_id for s in database.list_sessions(run_id=demo_run)}
-            try:
-                if agent_mode == "claude":
-                    outcome = agent_claude.run_claude_for_scenario(
-                        scenario, protection_mode, run_id=demo_run
-                    )
-                else:
-                    session = agent_scripted.session_for_scenario(
-                        scenario, protection_mode, run_id=demo_run
-                    )
-                    outcome = agent_scripted.run_scripted(
-                        session.session_id, scenario["intended_tool_calls"]
-                    )
-                result = classify(scenario, outcome, demo_run)
-            except Exception as error:
-                logger.exception(
-                    "scenario %s failed in %s/%s",
-                    scenario["id"],
-                    agent_mode,
-                    protection_mode,
-                )
-                result = _crashed(scenario, error, demo_run, before)
-
-            _store(suite_run.run_id, result, repeat_index)
+            result, _ = run_one(agent_mode, scenario, protection_mode, demo_run)
+            store_result(suite_run.run_id, result, repeat_index)
             if on_result is not None:
                 on_result(scenario, result, repeat_index)
 

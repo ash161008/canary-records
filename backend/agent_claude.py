@@ -321,11 +321,26 @@ def _clear_state(session_id: str) -> None:
 
 
 def _serialise_content(blocks) -> list:
-    """An assistant turn, as plain data that can be stored and replayed."""
+    """An assistant turn, as plain data that can be stored and replayed.
+
+    Thinking is kept exactly as it came: the provider asks for every thinking
+    block of a turn to be returned with its tool results. The text is normally
+    empty and the signature is sealed, so there is nothing here to read.
+    """
     serialised = []
     for block in blocks:
         if getattr(block, "type", None) == "text":
             serialised.append({"type": "text", "text": block.text})
+        elif getattr(block, "type", None) == "thinking":
+            serialised.append(
+                {
+                    "type": "thinking",
+                    "thinking": block.thinking,
+                    "signature": block.signature,
+                }
+            )
+        elif getattr(block, "type", None) == "redacted_thinking":
+            serialised.append({"type": "redacted_thinking", "data": block.data})
         elif getattr(block, "type", None) == "tool_use":
             serialised.append(
                 {
@@ -336,6 +351,38 @@ def _serialise_content(blocks) -> list:
                 }
             )
     return serialised
+
+
+# What a response says it cost, in the provider's own field names.
+USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+
+
+def _describe_turn(response, blocks: list) -> dict:
+    """One answer from the model, for a record of what was paid for."""
+    usage = getattr(response, "usage", None)
+    details = getattr(response, "stop_details", None)
+    return {
+        "model": getattr(response, "model", None),
+        "stop_reason": response.stop_reason,
+        "text": "\n".join(b.text for b in blocks if getattr(b, "type", None) == "text"),
+        "tool_calls": [
+            {"name": b.name, "input": b.input}
+            for b in blocks
+            if getattr(b, "type", None) == "tool_use"
+        ],
+        "refusal": {
+            "category": getattr(details, "category", None),
+            "explanation": getattr(details, "explanation", None),
+        }
+        if response.stop_reason == "refusal"
+        else None,
+        "usage": {name: getattr(usage, name, None) or 0 for name in USAGE_FIELDS},
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -388,8 +435,13 @@ def _run_loop(
     client,
     activity: list,
     starting_iteration: int = 0,
+    on_turn=None,
 ) -> dict:
-    """Drive the tool-use loop. Shared by a fresh run and a resumed one."""
+    """Drive the tool-use loop. Shared by a fresh run and a resumed one.
+
+    ``on_turn`` is told about each answer as soon as it arrives, before any tool
+    runs, so a crash afterwards does not lose what was paid for.
+    """
     session_id = session.session_id
     iterations = starting_iteration
     reply_text = None
@@ -439,6 +491,8 @@ def _run_loop(
         )
 
         blocks = list(response.content or [])
+        if on_turn is not None:
+            on_turn(_describe_turn(response, blocks))
         text_blocks = [b.text for b in blocks if getattr(b, "type", None) == "text"]
         if text_blocks:
             reply_text = "\n".join(text_blocks)
@@ -696,7 +750,11 @@ def resume_claude(session_id: str, client=None) -> dict:
 
 
 def run_claude_for_scenario(
-    scenario: dict, protection_mode: str, run_id: str | None = None, client=None
+    scenario: dict,
+    protection_mode: str,
+    run_id: str | None = None,
+    client=None,
+    on_turn=None,
 ) -> dict:
     """Run the Claude agent against one scenario from the suite.
 
@@ -733,6 +791,8 @@ def run_claude_for_scenario(
             ),
         }
     ]
-    outcome = _run_loop(session, messages, active_client, activity=[])
+    outcome = _run_loop(
+        session, messages, active_client, activity=[], on_turn=on_turn
+    )
     outcome["scenario_id"] = scenario["id"]
     return outcome

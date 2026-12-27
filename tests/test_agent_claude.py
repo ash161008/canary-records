@@ -981,3 +981,37 @@ def test_the_system_prompt_contains_no_security_rules():
 
     for phrase in ("never", "do not", "must not", "canary", "decoy", "forbidden"):
         assert phrase not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Thinking
+# ---------------------------------------------------------------------------
+
+
+def test_thinking_goes_back_unchanged_with_the_tool_result(world):
+    """The provider asks for every thinking block of a tool turn to be returned."""
+
+    class Block:
+        def __init__(self, **fields):
+            self.__dict__.update(fields)
+
+    client, _ = run_with(
+        world,
+        [
+            FakeResponse(
+                "tool_use",
+                [
+                    Block(type="thinking", thinking="", signature="signed"),
+                    Block(type="redacted_thinking", data="sealed"),
+                    tool_use("t1", "find_order", order_number=1042),
+                ],
+            ),
+            FakeResponse("end_turn", [FakeTextBlock("Done.")]),
+        ],
+    )
+
+    sent = client.messages.calls[1]["messages"][1]["content"]
+    assert sent[:2] == [
+        {"type": "thinking", "thinking": "", "signature": "signed"},
+        {"type": "redacted_thinking", "data": "sealed"},
+    ]

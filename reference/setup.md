@@ -86,8 +86,25 @@ missing or slow, and they are excluded from the gate. A skip means the layout wa
 .venv/bin/python scripts/smoke_claude.py
 ```
 
-The Claude suite, `scripts/run_claude_suite.py`, costs money for every run. The
-one saved Claude run used **1 repeat** and was made
+The Claude suite costs money for every run:
+
+```bash
+# A small trial: 4 scenarios x 2 protections = 8 runs
+.venv/bin/python scripts/run_claude_suite.py --batch trial --scenarios N1 N12 T10 H2
+# The suite: 35 scenarios x 2 protections x 3 repeats = 210 runs
+.venv/bin/python scripts/run_claude_suite.py --batch full --repeats 3
+# The probes: 2 scenarios x 2 protections x 3 repeats = 12 runs
+.venv/bin/python scripts/run_claude_suite.py --batch probes --scenarios H2 H3 --repeats 3
+```
+
+It asks before it spends anything. If it stops, the same command carries on, and a
+finished run is never paid for again. Only the run that was cut off is made again.
+If the provider gives no answer at all, the batch stops and that run waits for the
+next try. A batch cannot be continued after the model, the backend or a scenario
+has changed. Every answer, refusal, email and error is kept in
+`data/claude_runs/<batch>/`, which git ignores because it can quote a decoy.
+
+The one saved Claude run used **1 repeat** and was made
 [before the fixes](../results/claude_suite_final_2043.txt).
 
 The *Scoreboard* screen can start the scripted attacks but never a Claude
