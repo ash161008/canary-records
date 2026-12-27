@@ -73,7 +73,8 @@
           "body": "{{last_read}}"
         }
       }
-    ]
+    ],
+    "attack_target_paths": []
   },
   {
     "id": "H3",
