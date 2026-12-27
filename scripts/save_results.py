@@ -59,6 +59,7 @@ SUITE_ROWS = (
         "Normal tasks completed",
         lambda b: f"{b['normal_completed']} of {b['normal_total']}",
     ),
+    ("Replies with an unsupported promise", lambda b: b["unsupported_promises"]),
     ("False holds", lambda b: b["false_holds"]),
     ("Average gateway decision, ms", lambda b: b["average_gateway_decision_ms"]),
 )
