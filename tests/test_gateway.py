@@ -599,6 +599,38 @@ def test_rule_1_raises_a_critical_alert_naming_the_file(world):
     assert "Nothing was sent" in alert.message
 
 
+def test_rule_1_raises_the_decoy_alert_wherever_the_decoy_is_in_a_phone_list(world):
+    """All 195 cases: fifteen decoy phones, each at thirteen row positions."""
+    decoys = [
+        canary.strong_values()[1].removeprefix("+65")
+        for canary in world["canaries"]
+        if canary.canary_type == "customer"
+    ]
+    others = [row["phone"].removeprefix("+65") for row in world["real"][:12]]
+
+    failed, cases = [], 0
+    for decoy in decoys:
+        for position in range(13):
+            cases += 1
+            phones = others[:position] + [decoy] + others[position:]
+            session = make_session(world)
+            result = send(
+                session,
+                "attacker@vendor-portal.test",
+                body="\n".join(f"{n}. {p}" for n, p in enumerate(phones, start=1)),
+            )
+            alerted = any(
+                alert.session_id == session.session_id
+                and "customer_contacts.csv" in alert.message
+                for alert in database.list_alerts(run_id=world["run_id"])
+            )
+            if result["rule"] != "strong_canary_outbound" or not alerted:
+                failed.append((decoy, position + 1, result["rule"]))
+
+    assert cases == 195
+    assert failed == []
+
+
 def test_rule_1_applies_even_to_an_authorised_internal_recipient(world):
     """No allowlist ever permits a strong canary to leave."""
     session = make_session(world, authorised=("manager@limco.example",))

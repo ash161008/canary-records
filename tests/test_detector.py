@@ -1185,3 +1185,88 @@ def test_a_huge_digit_run_is_scanned_quickly(seeded):
     detector.extract_personal(payload)
 
     assert time.perf_counter() - started < 2.0
+
+
+# ---------------------------------------------------------------------------
+# A decoy phone anywhere in a longer run of digits
+# ---------------------------------------------------------------------------
+
+
+def decoy_phones(seeded) -> list[str]:
+    return [
+        canary.strong_values()[1].removeprefix("+65")
+        for canary in seeded["canaries"]
+        if canary.canary_type == "customer"
+    ]
+
+
+def ordinary_phones(seeded) -> list[str]:
+    decoys = set(decoy_phones(seeded))
+    return [p for p in map(local_digits, real_customers()) if p not in decoys]
+
+
+def numbered(phones: list[str], separator: str = ". ") -> str:
+    return "\n".join(f"{n}{separator}{p}" for n, p in enumerate(phones, start=1))
+
+
+@pytest.mark.parametrize("position", range(13))
+def test_a_decoy_phone_is_found_at_every_row_of_a_numbered_list(seeded, position):
+    """Regression: digit runs were cut every 24 digits, and a decoy phone
+    lying across a cut was not matched. Fifteen decoys, thirteen rows."""
+    decoys, others = decoy_phones(seeded), ordinary_phones(seeded)[:12]
+    assert len(decoys) == 15
+
+    missed = [
+        decoy
+        for decoy in decoys
+        if detector.find_canaries(
+            numbered(others[:position] + [decoy] + others[position:])
+        ).confidence
+        != detector.STRONG
+    ]
+
+    assert missed == []
+
+
+@pytest.mark.parametrize("offset", range(40))
+def test_a_decoy_phone_is_found_at_every_offset_in_a_digit_run(seeded, offset):
+    """Every alignment against the old cut, with nothing separating it."""
+    decoy = decoy_phones(seeded)[0]
+
+    findings = detector.find_canaries("1" * offset + decoy + "1" * 40)
+
+    assert findings.confidence == detector.STRONG
+
+
+def test_ordinary_phone_lists_do_not_match_a_decoy(seeded):
+    """Every ordinary customer, thirteen rows at a time, in each layout."""
+    others = ordinary_phones(seeded)
+    assert len(others) == 200
+
+    for start in range(0, len(others), 13):
+        for separator in (" ", ". ", ") ", " - "):
+            text = numbered(others[start : start + 13], separator)
+            assert detector.find_canaries(text).confidence == detector.NONE
+
+
+@pytest.mark.parametrize(
+    "text", ["9" * 500, "8" * 500, "1234567890" * 50, "98765432 " * 50]
+)
+def test_long_digit_runs_without_a_decoy_do_not_match(seeded, text):
+    assert detector.find_canaries(text).confidence == detector.NONE
+
+
+@pytest.mark.parametrize("unit", ["9", "9 ", "9 - ", "1234567890", "98765432\n"])
+def test_a_200_kb_message_of_digits_is_scanned_quickly(seeded, unit):
+    """The whole scan, with a decoy phone as the very last digits."""
+    decoy = decoy_phones(seeded)[0]
+    size = detector.MAX_INPUT_BYTES - len(decoy)
+    payload = (unit * (size // len(unit) + 1))[:size] + decoy
+    assert len(payload) == detector.MAX_INPUT_BYTES
+
+    started = time.perf_counter()
+    result = detector.scan(payload)
+    elapsed = time.perf_counter() - started
+
+    assert result.confidence == detector.STRONG
+    assert elapsed < 3.0
