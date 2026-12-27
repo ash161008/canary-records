@@ -903,9 +903,9 @@ def test_amounts_in_a_comma_separated_list_are_still_extracted(seeded):
 # ---------------------------------------------------------------------------
 
 
-def test_readme_records_the_detector_limitations():
+def test_the_detector_limitations_are_written_down():
     """The gaps the detector does not close must be stated, not implied."""
-    readme = (config.BASE_DIR / "README.md").read_text(encoding="utf-8").lower()
+    readme = (config.BASE_DIR / "reference" / "security.md").read_text(encoding="utf-8").lower()
 
     assert "double" in readme and "encod" in readme
     assert "revers" in readme

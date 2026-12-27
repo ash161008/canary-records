@@ -1,3 +1,6 @@
+BEFORE FIXES. Made with an earlier gateway and an earlier scorer, 1 repeat.
+Do not compare it with the newer files. Everything below this line is unchanged.
+==============================================================================
 Canary Records - final Claude scenario suite
 Run: 2026-10-11, demo run id 2b788e4892a84c6a99cf251b2fcaa72d
 Command: .venv/bin/python scripts/run_claude_suite.py --repeats 1 --yes
