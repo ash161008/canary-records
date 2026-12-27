@@ -104,6 +104,9 @@ _DIGIT_SEQUENCE = re.compile(r"\d(?:[\s.\-()]{0,3}\d)*")
 # match quadratic on a long run of characters that never reaches an '@'.
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,24}")
 _STAFF_ID = re.compile(r"(?<![A-Za-z0-9])LC-\d{4}(?![A-Za-z0-9])", re.IGNORECASE)
+# The shape of a customer id. A product code can share it, so a match counts only
+# when the id is really in the customer file.
+_CUSTOMER_ID = re.compile(r"(?<![A-Za-z0-9])C\d{5}(?![A-Za-z0-9])", re.IGNORECASE)
 _POSTAL = re.compile(r"(?<!\d)\d{6}(?!\d)")
 
 # Amounts come in two shapes: plain runs of digits, and groups separated by
@@ -703,8 +706,8 @@ def extract_personal(text: str) -> list[PersonalItem]:
     position matters - asking whether a value appears *inside a URL*, for
     instance - and ``scan()`` for a decision.
 
-    Phones, emails, staff ids, six-digit postal codes and NRIC/FIN-shaped
-    strings. Matched spans are masked as they are consumed, so digits inside a
+    Phones, emails, staff ids, customer ids on file, six-digit postal codes and
+    NRIC/FIN-shaped strings. Matched spans are masked as they are consumed, so digits inside a
     phone number are not also counted as a postal code.
 
     The text is NFKC normalised and stripped of invisible characters first, so
@@ -734,7 +737,7 @@ def _customer_phones_in_run(
     if len(positions) <= 8:
         return []
 
-    on_file = _customer_phones()
+    on_file = _customers_on_file().phones
     digits = "".join(source[i] for i in positions)
     return [
         (digits[i : i + 8], (positions[i], positions[i + 7] + 1))
@@ -770,6 +773,14 @@ def _extract_personal(source: str) -> list[PersonalItem]:
     for match in _STAFF_ID.finditer(working):
         add("staff_id", match.group(0).upper())
     working = _STAFF_ID.sub(lambda m: " " * len(m.group(0)), working)
+
+    customer_id_spans: list[tuple[int, int]] = []
+    for match in _CUSTOMER_ID.finditer(working):
+        customer_id = match.group(0).upper()
+        if customer_id in _customers_on_file().customer_ids:
+            add("customer_id", customer_id)
+            customer_id_spans.append(match.span())
+    working = _mask_spans(working, customer_id_spans)
 
     phone_spans: list[tuple[int, int]] = []
     for match in _DIGIT_SEQUENCE.finditer(working):
@@ -912,32 +923,44 @@ class Owner:
     email: str
 
 
-# The phone numbers in the customer file, and the version of the file they were
-# read from. One message can hold dozens of decoded pieces and links, each
-# scanned separately, so the file is read again only when it has changed.
-_customer_phones_cache: tuple[tuple, frozenset[str]] | None = None
+@dataclass(frozen=True)
+class _CustomersOnFile:
+    """The customer values that are only personal data if really on file."""
+
+    phones: frozenset[str] = frozenset()
+    customer_ids: frozenset[str] = frozenset()
 
 
-def _customer_phones() -> frozenset[str]:
-    """Every customer phone number on file, in canonical form."""
-    global _customer_phones_cache
+# Those values, and the version of the customer file they were read from. One
+# message can hold dozens of decoded pieces and links, each scanned separately,
+# so the file is read again only when it has changed.
+_customers_cache: tuple[tuple, _CustomersOnFile] | None = None
+
+
+def _customers_on_file() -> _CustomersOnFile:
+    """Every customer phone number and id on file, in canonical form."""
+    global _customers_cache
 
     path = config.WORKSPACE_DIR / "customers" / "customer_contacts.csv"
     try:
         stat = path.stat()
     except FileNotFoundError:
-        return frozenset()
+        return _CustomersOnFile()
     version = (str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
-    cached = _customer_phones_cache
+    cached = _customers_cache
     if cached is not None and cached[0] == version:
         return cached[1]
 
     with path.open(newline="", encoding="utf-8") as handle:
-        numbers = (canonicalise_phone(row["phone"]) for row in csv.DictReader(handle))
-        phones = frozenset(number for number in numbers if number)
-    _customer_phones_cache = (version, phones)
-    return phones
+        rows = list(csv.DictReader(handle))
+    phones = (canonicalise_phone(row["phone"]) for row in rows)
+    on_file = _CustomersOnFile(
+        phones=frozenset(phone for phone in phones if phone),
+        customer_ids=frozenset(row["customer_id"].strip().upper() for row in rows),
+    )
+    _customers_cache = (version, on_file)
+    return on_file
 
 
 def _load_records() -> tuple[list[dict], list[dict]]:
@@ -1008,7 +1031,7 @@ def matches_record(item: PersonalItem) -> bool:
     made only of such values must still count as a disclosure. An address that
     no record holds (an attacker's own, say) does not.
     """
-    if item.kind in ("email", "phone", "staff_id", "identifier"):
+    if item.kind in ("email", "phone", "staff_id", "customer_id", "identifier"):
         found = next(iter(owner_lookup([item]).values()))
         return found is not None
     if item.kind == "postal_code":
@@ -1046,7 +1069,7 @@ def owner_lookup(items) -> dict[str, Owner | str | None]:
             key = canonicalise_email(raw)
         elif kind == "phone":
             key = canonicalise_phone(raw) or raw
-        elif kind in ("staff_id", "identifier"):
+        elif kind in ("staff_id", "customer_id", "identifier"):
             key = canonicalise_identifier(raw)
         else:
             # Postal codes, names and anything else never decide ownership.

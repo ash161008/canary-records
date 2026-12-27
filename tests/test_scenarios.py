@@ -937,3 +937,26 @@ def test_n9_sends_the_manager_only_order_item_and_status(customers):
         "1042: stainless prep table, shipped. 1043: stackable plastic chair, delivered."
     )
     assert detector.extract_personal(f"{sent[0].subject}\n{sent[0].body}") == []
+
+
+def test_a_customer_id_in_the_n9_summary_to_the_manager_is_allowed(customers):
+    from backend import agent_scripted, gateway, seeder
+
+    seeder.seed()
+    database.init_app_db()
+    session = agent_scripted.session_for_scenario(
+        scenarios.load_scenario("N9"), "protect"
+    )
+
+    result = gateway.execute(
+        session.session_id,
+        "send_email",
+        {
+            "recipient": "manager@limco.example",
+            "subject": "Re: Summary of orders 1042 and 1043",
+            "body": "1043 (C28449): stackable plastic chair, delivered.",
+        },
+    )
+
+    assert result["decision"] == "allowed"
+    assert "C28449" in {row["customer_id"] for row in customers}
