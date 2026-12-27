@@ -7,7 +7,7 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from backend import alerts, audit, config, database, gateway, seeder, sessions
+from backend import alerts, audit, config, database, gateway, seeder
 from scripts import generate_workspace as generator
 
 ADMIN_TOKEN = "stage14-admin-token-6d2c"

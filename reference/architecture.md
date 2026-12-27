@@ -93,7 +93,8 @@ data/         app.db - runs, sessions, audit events, alerts, simulated emails
 scenarios/   the measured attack and normal-task suite
 tests/       pytest suite
 scripts/     generators, the Claude suite runner and the pre-demo check
-results/     saved output from the measured runs
+results/     saved output from the measured runs, older ones in archive/
+assets/       the pictures in the README
 reference/   the details behind the README
 ```
 

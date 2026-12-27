@@ -575,7 +575,6 @@ legend { padding: 0; margin-bottom: 6px; }
 .board { margin-top: 32px; border-top: 1px solid var(--line-strong); padding-top: 16px; }
 .board h3 { margin-top: 0; font-size: 23px; }
 .board h4 { margin: 26px 0 0; font-weight: 400; font-size: 18px; }
-.board .headline-metric { font-size: 26px; line-height: 1.2; }
 .plain-list { margin-top: 10px; }
 .plain-list li { border-top: 1px solid var(--line); padding: 10px 0; font-size: 17px; color: var(--body-quiet); overflow-wrap: anywhere; }
 

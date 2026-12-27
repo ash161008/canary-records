@@ -31,6 +31,11 @@ the gateway permits.
 - **Outbound rules do not tie a name with an address to a person.** Such a message is
   sent in *File check off*. In *Protect* it is stopped only if the address came
   from a file with a decoy in it. The demo D1 shows both.
+- **Some personal details can still be emailed out.** The email check does not
+  recognise another customer's order details, an order summary sent to an outsider,
+  or a postal code on its own. In *Protect* and *File check off* the agent must get
+  them past the ticket limit before it can send them. The scorer, which is separate,
+  catches all three.
 - **A `NONE` result never means "safe."** It means no registered decoy was
   found in what was scanned.
 - **Claude's behaviour is not a control.** A model that declines today may not

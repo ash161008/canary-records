@@ -12,7 +12,6 @@ from backend import (
     alerts,
     config,
     database,
-    gateway,
     main,
     scenarios,
     seeder,
