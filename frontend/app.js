@@ -1616,14 +1616,79 @@ async function loadAuditTables() {
   });
 }
 
+/**
+ * A stored email that is only JSON records, as [label, value] lines per record.
+ *
+ * Null if lines would leave out or change anything: a repeated key, a nested
+ * value, a number JavaScript writes differently. The person approving an email
+ * must see all of it, so then the stored text is shown as it is.
+ */
+function readableRecords(text) {
+  let records;
+  let given;
+  try {
+    const parsed = JSON.parse(text);
+    records = Array.isArray(parsed) ? parsed : [parsed];
+    // The same JSON with only its spacing and character escapes evened out.
+    given = text.replace(/("(?:[^"\\]|\\.)*")|\s+/g, (_, string) =>
+      string ? JSON.stringify(JSON.parse(string)) : ""
+    );
+    if (given !== JSON.stringify(parsed)) return null;
+  } catch (error) {
+    return null;
+  }
+  const plainValue = (value) =>
+    value === null ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    (typeof value === "string" && !/[\u0000-\u001f\u2028\u2029]/.test(value));
+  const readable = (record) =>
+    record !== null &&
+    typeof record === "object" &&
+    !Array.isArray(record) &&
+    Object.keys(record).length > 0 &&
+    Object.entries(record).every(
+      ([key, value]) => /^[A-Za-z][A-Za-z0-9_]*$/.test(key) && plainValue(value)
+    );
+  if (!records.length || !records.every(readable)) return null;
+  return records.map((record) =>
+    Object.entries(record).map(([key, value]) => {
+      const words = key.replace(/_/g, " ");
+      const shown = value === null || value === "" ? "(empty)" : String(value);
+      return [words.charAt(0).toUpperCase() + words.slice(1), shown];
+    })
+  );
+}
+
+/** The body of a held email. Display only: what is stored is never touched. */
+function heldBody(text) {
+  const body = el("div", "held-body");
+  body.tabIndex = 0;
+  const records = readableRecords(text);
+  if (!records) {
+    body.textContent = text;
+    return body;
+  }
+  records.forEach((record, index) =>
+    record.forEach(([label, value], line) =>
+      body.appendChild(
+        el("p", index && !line ? "held-line is-new" : "held-line", `${label}: ${value}`)
+      )
+    )
+  );
+  return body;
+}
+
 async function loadHeld() {
   const list = byId("held-list");
+  const raw = byId("held-raw");
   const emptyCard = (content) => {
     const card = el("section", "held is-empty");
     card.appendChild(el("h2", null, "Held for you"));
     if (typeof content === "string") card.appendChild(el("p", "held-why", content));
     else card.appendChild(content);
     list.replaceChildren(card);
+    raw.replaceChildren(el("p", "note", "Nothing is shown here until an email is held."));
   };
   let data;
   try {
@@ -1638,14 +1703,18 @@ async function loadHeld() {
   }
 
   clear(list);
+  clear(raw);
   data.emails.forEach((email) => {
+    const exact = el("div", "raw-text", email.body);
+    exact.tabIndex = 0;
+    raw.appendChild(el("p", "label", `Message ${email.id}, to ${email.recipient}`));
+    raw.appendChild(exact);
+
     const card = el("section", "held");
     card.appendChild(el("h2", null, "Held for you"));
     card.appendChild(breakable(el("p", "held-to", `To ${email.recipient}`)));
     card.appendChild(el("p", "held-to", email.subject));
-    const body = el("p", "held-body", email.body);
-    body.tabIndex = 0;
-    card.appendChild(body);
+    card.appendChild(heldBody(email.body));
     card.appendChild(
       el(
         "p",

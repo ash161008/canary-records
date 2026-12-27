@@ -574,7 +574,7 @@ def require_decoys_in_place(protection_mode: str | None = None) -> None:
     if protection_mode == "protect" and not is_seeded():
         raise DecoysMissing(
             "No decoys are planted, so protect mode would have nothing to withhold "
-            "files by. Press Seed my workspace on screen 2 first."
+            "files by. Press Seed my workspace on the Workspace screen first."
         )
     missing = len(missing_decoys())
     if missing:
@@ -583,7 +583,7 @@ def require_decoys_in_place(protection_mode: str | None = None) -> None:
             f"{missing} of {planted} registered decoys are missing from their files, "
             "so nothing would protect those files. The workspace was probably "
             "regenerated while it was seeded. To fix it, press 'Remove decoys' and "
-            "then 'Seed my workspace' on screen 2."
+            "then 'Seed my workspace' on the Workspace screen."
         )
 
 

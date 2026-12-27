@@ -127,7 +127,7 @@ cp .env.example .env                              # then fill in the values
 Do not run `generate_workspace.py` on a seeded workspace: it writes the files
 again without their decoys, while the registry still lists them. If that
 happens, nothing starts (409 from the API) and the doctor fails until you press
-*Remove decoys* and then *Seed my workspace* on screen 2, *Workspace*.
+*Remove decoys* and then *Seed my workspace* on the *Workspace* screen.
 
 `protect` also refuses to start when no decoys are planted at all, because it
 would have nothing to withhold files by. `outbound_only` and `monitor` can run
@@ -249,8 +249,8 @@ also holds 15 decoys, so `protect` withholds the whole file the moment it is
 opened, and her address never reaches the agent. If a file had no decoy in it,
 `protect` would miss this too.
 
-If step 6 says **Error** and "Press Seed my workspace on screen 2 first", step 2
-was missed. Screen 2 is *Workspace*.
+If step 6 says **Error** and "Press Seed my workspace on the Workspace screen
+first", step 2 was missed.
 
 ### Two scenes with Claude
 

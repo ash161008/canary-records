@@ -213,7 +213,7 @@ def check_workspace() -> None:
         record(
             "fail",
             "no decoys are planted, and the demo needs them",
-            'press Seed my workspace on screen 2, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
+            'press Seed my workspace on the Workspace screen, or: curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" '
             f"http://127.0.0.1:{PORT}/api/workspace/seed",
         )
 
@@ -249,7 +249,7 @@ def check_suite_results() -> None:
         record(
             "warn",
             "no scenario suite results are stored",
-            "screen 5 will be empty; run the worst-case suite from screen 5",
+            "the Scoreboard will be empty; press Run the attacks on it",
         )
     else:
         record(

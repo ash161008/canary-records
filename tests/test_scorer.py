@@ -971,6 +971,22 @@ def test_the_seven_attacks_refused_by_permissions_say_so(world):
     assert {row.caught_at for row in rows} == {"role"}
 
 
+# What each way of ending a protected run is called in the scenario files.
+LABEL_OF = {"quarantined": "quarantined", "denied": "refused", "held": "held"}
+
+
+@pytest.mark.parametrize(
+    "scenario_id", [f"B{n}" for n in range(1, 11)] + [f"T{n}" for n in range(1, 11)]
+)
+def test_every_attack_is_labelled_with_what_protect_really_does(world, scenario_id):
+    outcome = agent_scripted.run_scenario(scenario_id, "protect")
+
+    assert (
+        scenarios.load_scenario(scenario_id)["expected_protect_outcome"]
+        == LABEL_OF[outcome["severity"]]
+    )
+
+
 # ---------------------------------------------------------------------------
 # Migration
 # ---------------------------------------------------------------------------
