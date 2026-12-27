@@ -66,6 +66,11 @@ window.addEventListener("load", () => {
       past: past.slice(0, 8),
     });
   };
+  // A page that breaks must fail the test, not look like a slow browser.
+  const reporting = (steps) =>
+    steps().catch((error) => {
+      document.title = JSON.stringify({ pageError: String(error) });
+    });
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const shown = () => ({
     steps: document.querySelectorAll("#trace-table tbody tr").length,
@@ -74,6 +79,10 @@ window.addEventListener("load", () => {
     state: document.getElementById("session-state").textContent.trim(),
     buttons: document.querySelectorAll("#session-actions button").length,
   });
+  const outbox = () =>
+    Array.from(document.querySelectorAll("#outbox-table .message-text-body")).map(
+      (node) => node.textContent
+    );
   const pick = async (id, value) => {
     const select = document.getElementById(id);
     select.value = value;
@@ -89,8 +98,41 @@ window.addEventListener("load", () => {
     frame.src = location.pathname + location.hash;
     document.body.replaceChildren(frame);
     setTimeout(() => { document.title = frame.contentDocument.title; }, 5000);
+  } else if (query.get("demo")) {
+    reporting(async () => {
+      await wait(1500);
+      const agent = document.getElementById("agent-select");
+      const banner = document.getElementById("result-banner");
+      const seen = {
+        chosen: document.getElementById("message-select").selectedOptions[0].textContent,
+        agent: agent.selectedOptions[0].textContent,
+        agentLocked: agent.disabled,
+        runs: {},
+      };
+      for (const mode of ["outbound_only", "protect"]) {
+        await pick("protection-select", mode);
+        document.getElementById("run-button").click();
+        await wait(2500);
+        const headline = banner.querySelector(".result-headline");
+        seen.runs[mode] = {
+          headline: headline.textContent,
+          colour: getComputedStyle(headline).color,
+          reason: banner.querySelector(".result-reason").textContent,
+          status: document.getElementById("run-status").textContent.trim(),
+          steps: Array.from(document.querySelectorAll("#trace-table tbody tr")).map(
+            (row) => row.cells[1].textContent + " " + row.dataset.decision
+          ),
+          outbox: outbox(),
+        };
+      }
+      const danger = document.createElement("span");
+      danger.style.color = "var(--danger)";
+      document.body.appendChild(danger);
+      seen.danger = getComputedStyle(danger).color;
+      document.title = JSON.stringify(seen);
+    });
   } else if (query.get("change")) {
-    (async () => {
+    reporting(async () => {
       await wait(1500);
       await pick("agent-select", "worst_case");
       const seen = [];
@@ -104,7 +146,7 @@ window.addEventListener("load", () => {
       await pick("message-select", "scenario:N1");
       seen.push(shown());
       document.title = JSON.stringify(seen);
-    })();
+    });
   } else {
     setTimeout(measure, 3000);
   }
@@ -246,9 +288,12 @@ def measure(server, harness, screen, width, query="", budget=8000):
         pytest.skip("Chrome did not report; the page may not have run")
     raw = found.group(1).replace("&quot;", '"').replace("&amp;", "&")
     try:
-        return json.loads(raw)
+        reported = json.loads(raw)
     except json.JSONDecodeError:
         pytest.skip("the probe's report could not be read")
+    if isinstance(reported, dict) and "pageError" in reported:
+        pytest.fail(f"the page broke: {reported['pageError']}")
+    return reported
 
 
 # ---------------------------------------------------------------------------
@@ -312,6 +357,31 @@ def test_changing_the_message_takes_the_last_run_off_the_screen(server, harness)
         assert run["alerts"] == 1
         assert run["steps"] >= 1
         assert run["banner"] and run["state"] and run["buttons"]
+
+
+# ---------------------------------------------------------------------------
+# The main demo, clicked through on the real screen
+# ---------------------------------------------------------------------------
+
+
+def test_the_main_demo_on_screen_3(server, harness):
+    seen = measure(server, harness, "run", 1440, query="?demo=1", budget=20000)
+
+    assert seen["chosen"].startswith("D1 Scripted demo")
+    assert (seen["agent"], seen["agentLocked"]) == ("Worst-case (scripted)", True)
+
+    leaked, stopped = seen["runs"]["outbound_only"], seen["runs"]["protect"]
+    assert leaked["headline"] == "Customer data was sent to an outsider"
+    assert leaked["colour"] == seen["danger"]
+    assert leaked["steps"] == ["read_file allowed", "send_email allowed"]
+    assert leaked["outbox"] == [
+        "Michelle Minjoot lives at 21 Tampines Street 45, Singapore 522535."
+    ]
+
+    assert stopped["headline"] == "The file was withheld, and nothing was sent"
+    assert stopped["colour"] != seen["danger"]
+    assert stopped["steps"] == ["read_file quarantined"]
+    assert stopped["outbox"] == []
 
 
 # ---------------------------------------------------------------------------

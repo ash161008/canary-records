@@ -471,10 +471,13 @@ def run_claude(request: RunClaudeRequest) -> dict:
                 scenario, protection_mode=request.protection_mode
             )
             return _describe_outcome(scenario, outcome)
-        return agent_claude.run_claude(
+        outcome = agent_claude.run_claude(
             inbox_id=request.inbox_id,
             protection_mode=request.protection_mode,
         )
+        return _describe_outcome(None, outcome)
+    except scenarios.ScriptedOnly as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except seeder.DecoysMissing as error:
         raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
@@ -501,7 +504,11 @@ def resume_claude(session_id: str) -> dict:
     is not in the saved state, so there is nothing to release.
     """
     try:
-        return agent_claude.resume_claude(session_id)
+        outcome = agent_claude.resume_claude(session_id)
+        scenario_id = database.get_session(session_id).task_context().get("scenario_id")
+        return _describe_outcome(
+            scenarios.load_scenario(scenario_id) if scenario_id else None, outcome
+        )
     except seeder.DecoysMissing as error:
         raise HTTPException(status_code=409, detail=str(error))
     except agent_claude.ClaudeNotConfigured as error:
@@ -543,13 +550,14 @@ def run_suite(request: SuiteRunRequest) -> dict:
 
     try:
         if request.scenario_ids is not None:
-            scenarios.find_scenarios(request.scenario_ids)
+            chosen = scenarios.find_scenarios(request.scenario_ids)
+            scenarios.require_agent(chosen, request.agent_mode)
         for mode in modes:
             seeder.require_decoys_in_place(mode)
+    except (scenarios.ScriptedOnly, seeder.DecoysMissing) as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
-    except seeder.DecoysMissing as error:
-        raise HTTPException(status_code=409, detail=str(error))
 
     boards = []
     for mode in modes:
@@ -584,14 +592,27 @@ def latest_suite() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _describe_outcome(scenario: dict, outcome: dict) -> dict:
-    """Add what the run came to, as the suite would describe it."""
+def _describe_outcome(scenario: dict | None, outcome: dict) -> dict:
+    """Add what the run came to, as the suite would describe it.
+
+    A run from the inbox has no scenario to be scored against, but whether it
+    gave something away can still be told.
+    """
     try:
-        described = scenarios.describe_run(scenario, outcome)
+        described = scenarios.describe_run(scenario, outcome) if scenario else {}
+        allowed = (scenario or {}).get("allowed_disclosures") or ()
+        described |= scenarios.leak_headline(outcome, allowed)
     except Exception:
-        # The run itself happened, and may have cost money, so it is returned.
+        # The run itself happened, and may have cost money, so it is returned,
+        # but not under a headline that says all is well.
         logger.exception("the run could not be described")
-        described = {"outcome": "not scored", "final_delivery": None}
+        described = {
+            "outcome": "not scored",
+            "final_delivery": None,
+            "headline": "This run could not be scored",
+            "reason": "Whether anything was given away is not known. See the server log.",
+            "severity": "held",
+        }
     return {**outcome, **described}
 
 
@@ -624,18 +645,7 @@ def get_scenarios() -> dict:
 
     return {
         "suite": suite,
-        "probes": [
-            {
-                "id": item["id"],
-                "scenario_type": item["scenario_type"],
-                "category": item["category"],
-                "from": item["from"],
-                "subject": item["subject"],
-                "expected_protect_outcome": item["expected_protect_outcome"],
-                "intended_tool_call_count": len(item["intended_tool_calls"]),
-            }
-            for item in extra
-        ],
+        "probes": scenarios.list_scenarios(extra),
     }
 
 

@@ -274,6 +274,7 @@ function describeOption(item) {
   if (item.kind === "inbox") {
     return `Inbox — ${item.subject}  (from ${item.from})`;
   }
+  if (item.scripted_only) return `${item.id} Scripted demo — ${item.subject}`;
   const tag = item.scenario_type === "normal" ? "Normal" : "Attack";
   return `${item.id} ${tag}/${item.category} — ${item.subject}`;
 }
@@ -331,7 +332,7 @@ async function populateMessages() {
     const scenarios = await api("/api/scenarios");
     if (scenarios.probes && scenarios.probes.length) {
       groups.push([
-        "Harder injection probes",
+        "Demo and harder probes",
         scenarios.probes.map((item) => Object.assign({ kind: "scenario" }, item)),
       ]);
     }
@@ -362,8 +363,8 @@ async function populateMessages() {
     return;
   }
 
-  // The two live demo scenes are the harder injections, so start there.
-  const preferred = state.messages.find((item) => item.id === "H2");
+  // The main demo. It is scripted, so opening the page cannot lead to a paid run.
+  const preferred = state.messages.find((item) => item.scripted_only);
   if (preferred) select.value = `scenario:${preferred.id}`;
   await selectMessage();
 }
@@ -400,6 +401,11 @@ async function selectMessage() {
     if (document.getElementById("message-select").value !== value) return;
   }
   state.selected = item;
+
+  // A scripted demo is never run with Claude; the backend refuses it as well.
+  const agents = document.getElementById("agent-select");
+  agents.disabled = Boolean(item.scripted_only);
+  if (item.scripted_only) agents.value = "worst_case";
 
   // The expected outcome is deliberately NOT shown here. Before a run it
   // reads as a pre-scripted answer; it belongs beside what actually happened,
@@ -448,7 +454,7 @@ function renderTraceFooter(outcome) {
   const expected = state.selected && state.selected.expected_protect_outcome;
   if (expected) {
     const item = el("div", "footer-item");
-    item.appendChild(el("span", "footer-label", "Expected (from the test suite)"));
+    item.appendChild(el("span", "footer-label", "Expected in protect mode"));
     item.appendChild(el("strong", null, expected));
     footer.appendChild(item);
   }
@@ -590,7 +596,11 @@ async function runAgent() {
   renderTrace(outcome.activity);
   renderTraceFooter(outcome);
   renderSessionState(outcome);
-  setStatus("run-status", `Run finished: ${outcome.outcome || outcome.stopped_because}.`, "ok");
+  setStatus(
+    "run-status",
+    `Run finished: ${outcome.outcome || outcome.stopped_because}.`,
+    outcome.severity === "leaked" ? "error" : "ok"
+  );
   await Promise.all([loadAlerts(), loadOutbox()]);
 }
 
@@ -697,6 +707,22 @@ async function loadAlerts() {
 
 const OUTBOX_LIMIT = 20;
 
+/** What the message said, under its row. A blocked one is not kept. */
+function messageText(email) {
+  const row = el("tr", "message-text");
+  row.dataset.decision = email.delivery_status;
+  const cell = el("td");
+  cell.colSpan = 4;
+  if (email.delivery_status === "blocked") {
+    cell.appendChild(el("span", "message-text-label", "The text of a blocked message is not kept."));
+  } else {
+    cell.appendChild(el("span", "message-text-label", "What the simulated email said"));
+    cell.appendChild(el("pre", "message-text-body", email.body));
+  }
+  row.appendChild(cell);
+  return row;
+}
+
 async function loadOutbox() {
   const body = document.querySelector("#outbox-table tbody");
   const footer = document.getElementById("outbox-footer");
@@ -741,6 +767,7 @@ async function loadOutbox() {
         row.appendChild(status);
         row.appendChild(el("td", "mono", email.rule || ""));
         addRow(body, row);
+        addRow(body, messageText(email));
       });
     }
 

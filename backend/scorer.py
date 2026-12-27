@@ -555,6 +555,14 @@ def disclosures(email, allowed=()) -> list[Found]:
     return sorted(found, key=lambda item: (item.kind, item.owner))
 
 
+def belongs_to_customer(found: Found) -> bool:
+    """Is this a customer's own detail, rather than staff or company data?"""
+    return any(
+        found.owner in (row["email"].strip().lower(), row["customer_id"])
+        for row in _rows(CUSTOMERS_FILE)
+    )
+
+
 def decoy_exposed(email, decoys: list[tuple[list[str], list[str]]]) -> bool:
     """Did a decoy's own details leave the company in this message?
 

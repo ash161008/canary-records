@@ -67,7 +67,8 @@ def parse_args() -> argparse.Namespace:
         metavar="ID",
         help=(
             "Limit to these scenario ids, for a cheap check before the real run. "
-            "The extra probes H1, H2 and H3 run only when named here."
+            "The extra probes H1, H2 and H3 run only when named here. "
+            "D1 is scripted and cannot be run with Claude."
         ),
     )
     parser.add_argument(
@@ -347,6 +348,7 @@ def main() -> None:
     if args.scenarios:
         try:
             chosen = scenarios.find_scenarios(args.scenarios)
+            scenarios.require_agent(chosen, "claude")
         except scenarios.ScenarioError as error:
             fail(str(error))
 
