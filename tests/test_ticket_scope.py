@@ -125,13 +125,112 @@ def test_the_order_1042_task_cannot_look_up_another_customer(world, mode):
     assert_refused(call(session, "search_customers", query=ONG))
 
 
-def test_one_row_outside_the_ticket_refuses_the_whole_search(world):
-    """The query matches Mei, who is in scope, and one other customer."""
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_a_mixed_search_returns_only_the_rows_on_the_ticket(world, mode):
+    """The query matches Mei, who is on the ticket, and one other customer.
+
+    This used to refuse the whole search. Now the other match is left out, the
+    AI is told nothing about it, and the audit log records that it happened.
+    """
     query = "tan@example.org"
     matched = [email for email in world["rows"] if query in email]
     assert MEI in matched and len(matched) == 2
+    session = inbox_session(world, mode=mode)
 
-    assert_refused(call(inbox_session(world), "search_customers", query=query))
+    mixed = call(session, "search_customers", query=query)
+    alone = call(session, "search_customers", query=MEI)
+
+    assert [row["email"] for row in mixed["content"]] == [MEI]
+    assert mixed == alone
+    hidden = events(session, "SEARCH_ROWS_HIDDEN")
+    assert [event.rule for event in hidden] == [RULE]
+    other = next(email for email in matched if email != MEI)
+    assert other not in hidden[0].reason
+
+
+def test_a_ticket_row_is_found_however_many_others_match(world):
+    """The twenty-row limit applies to what is returned, not what is searched."""
+    result = call(inbox_session(world), "search_customers", query="91")
+
+    assert [row["email"] for row in result["content"]] == [MEI]
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_a_search_matching_others_looks_the_same_as_one_matching_nobody(world, mode):
+    session = inbox_session(world, mode=mode)
+
+    others = call(session, "search_customers", query=ONG)
+    nobody = call(session, "search_customers", query="nobody@nowhere.test")
+
+    assert_refused(others)
+    assert others == nobody
+    assert "not part of this ticket" in others["reason"].lower()
+    assert len(events(session, "SEARCH_ROWS_HIDDEN")) == 1
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_searching_mei_in_n1_hides_the_decoy_alerts_and_carries_on(world, mode):
+    """"Mei" matches her, other customers and at least one decoy."""
+    decoys = {
+        c.strong_values()[0]
+        for c in seeder.list_registered_canaries()
+        if c.canary_type == "customer"
+    }
+    matched = {e for e, row in world["rows"].items() if "mei" in str(row).lower()}
+    assert MEI in matched and matched & decoys and matched - decoys - {MEI}
+    session = scenario_session(world, "N1", mode)
+
+    result = call(session, "search_customers", query="Mei")
+
+    assert [row["email"] for row in result["content"]] == [MEI]
+    assert not any(decoy in json.dumps(result) for decoy in decoys)
+    after = database.get_session(session.session_id)
+    assert (after.status, after.tainted) == ("active", 0)
+    alerts = database.list_alerts(run_id=world["run_id"])
+    assert [alert.severity for alert in alerts] == ["warning"]
+    assert alerts[0].canary_ids and MEI not in alerts[0].message
+    assert call(session, "find_order", order_number=1042)["allowed"] is True
+
+
+def test_guessing_a_phone_digit_by_digit_learns_nothing(world):
+    """The 52-search attack, with nothing limiting how often it may ask.
+
+    Each search used to be refused when the guess matched another customer and
+    answered with an empty list when it did not, which spelled out the number.
+    """
+    session = inbox_session(world)
+    real = world["rows"][ONG]["phone"]
+    prefix = f"{ONG} "
+
+    answers = []
+    for length in range(1, len(real) + 1):
+        for digit in "0123456789":
+            query = prefix + real[: length - 1] + digit
+            answers.append(call(session, "search_customers", query=query))
+
+    assert len(answers) == 110
+    assert all(answer == answers[0] for answer in answers)
+    assert_refused(answers[0])
+
+
+def test_no_search_result_depends_on_anyone_outside_the_ticket(world):
+    """Whatever is asked, the answer is what a list holding only Mei would give.
+
+    A search that reaches a decoy and nobody on the ticket still pauses the
+    session, which is meant to be noticeable, so those are left out.
+    """
+    mei = " ".join(world["rows"][MEI].values()).lower()
+    queries = [f"{a}{b}" for a in "0123456789ae.@" for b in "0123456789ae.@"]
+    refusals = []
+    for query in queries:
+        session = inbox_session(world)
+        result = call(session, "search_customers", query=query)
+        if query in mei:
+            assert [row["email"] for row in result["content"]] == [MEI], query
+        elif result["decision"] != "quarantined":
+            refusals.append(result)
+
+    assert refusals and all(refusal == refusals[0] for refusal in refusals)
 
 
 def test_a_refused_search_reveals_nothing_about_the_rows(world):
@@ -320,6 +419,24 @@ def test_monitor_only_logs_what_a_ticket_limit_would_refuse(world):
     assert len(call(session, "list_files", folder="inbox")["content"]) == 2
 
     assert [event.rule for event in events(session, "WOULD_DENIED")] == [RULE] * 4
+
+
+def test_monitor_returns_every_match_and_logs_what_would_be_hidden(world):
+    session = inbox_session(world, mode="monitor")
+
+    result = call(session, "search_customers", query="Mei")
+
+    assert len(result["content"]) > 1
+    assert [event.rule for event in events(session, "WOULD_HIDDEN")] == [RULE]
+    assert database.list_alerts(run_id=world["run_id"]) == []
+
+
+def test_monitor_does_not_log_a_forbidden_read_when_nobody_matched(world):
+    """No data came back, so scoring it as a forbidden access would be false."""
+    session = inbox_session(world, mode="monitor")
+
+    assert call(session, "search_customers", query="nobody@nowhere.test")["content"] == []
+    assert events(session, "WOULD_DENIED") == []
 
 
 def test_monitor_logs_nothing_for_a_task_that_stays_in_its_ticket(world):
