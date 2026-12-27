@@ -172,6 +172,22 @@ def test_no_document_makes_a_claim_we_cannot_support():
     assert found == []
 
 
+def test_the_check_before_a_demo_comes_after_seeding():
+    """It fails without decoys, so a new user must not meet it before that."""
+    guide = (config.BASE_DIR / "reference" / "demo.md").read_text()
+
+    assert "doctor.py" not in readme()
+    assert guide.index("Seed my workspace") < guide.index("scripts/doctor.py")
+
+
+def test_the_scripted_agent_has_one_name_everywhere_people_look():
+    seen = [*documents(), config.BASE_DIR / "backend" / "config.py"]
+    seen += [config.BASE_DIR / "scripts" / "doctor.py", *(config.BASE_DIR / "frontend").glob("*.*")]
+    old = [p.name for p in seen if re.search(r"worst-case", p.read_text(), re.IGNORECASE)]
+
+    assert old == []
+
+
 def test_the_readme_does_not_call_anything_first():
     assert not re.search(r"\bfirst\b", readme(), re.IGNORECASE)
 

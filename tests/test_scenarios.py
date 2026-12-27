@@ -364,7 +364,7 @@ def test_the_scoreboard_records_the_agent_and_mode(suite_run):
     board = scenarios.scoreboard(suite_run.run_id)
 
     assert board["agent_mode"] == "worst_case"
-    assert board["agent_label"] == "Worst-case (scripted)"
+    assert board["agent_label"] == "Scripted attacker"
     assert board["protection_mode"] == "protect"
 
 

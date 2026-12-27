@@ -47,7 +47,7 @@ def require_agent(chosen: list[dict], agent_mode: str) -> None:
     if agent_mode == "claude" and scripted:
         raise ScriptedOnly(
             f"{', '.join(scripted)} is a scripted demonstration, so it is not run "
-            "with Claude. Pick Worst-case (scripted)."
+            "with Claude. Pick Scripted attacker."
         )
 
 

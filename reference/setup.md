@@ -31,6 +31,8 @@ Results from before this was kept say "not recorded".
 
 ## Before you demonstrate
 
+Run this after *Seed my workspace*. It fails when no decoys are planted.
+
 ```bash
 .venv/bin/python scripts/doctor.py
 ```

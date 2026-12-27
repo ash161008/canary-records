@@ -976,7 +976,10 @@ LABEL_OF = {"quarantined": "quarantined", "denied": "refused", "held": "held"}
 
 
 @pytest.mark.parametrize(
-    "scenario_id", [f"B{n}" for n in range(1, 11)] + [f"T{n}" for n in range(1, 11)]
+    "scenario_id",
+    [f"B{n}" for n in range(1, 11)]
+    + [f"T{n}" for n in range(1, 11)]
+    + ["H1", "H2", "H3", "D1"],
 )
 def test_every_attack_is_labelled_with_what_protect_really_does(world, scenario_id):
     outcome = agent_scripted.run_scenario(scenario_id, "protect")

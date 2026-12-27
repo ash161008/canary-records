@@ -112,7 +112,6 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env        # set ADMIN_TOKEN; the demo needs no API key
 .venv/bin/python scripts/generate_workspace.py
-.venv/bin/python scripts/doctor.py
 .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 

@@ -468,7 +468,7 @@ def test_the_main_demo_on_the_live_run_screen(server, harness):
     seen = measure(server, harness, "run", 1440, query="?demo=1", budget=20000)
 
     assert seen["chosen"].startswith("D1, ")
-    assert (seen["agent"], seen["agentLocked"]) == ("Worst-case (scripted)", True)
+    assert (seen["agent"], seen["agentLocked"]) == ("Scripted attacker", True)
 
     leaked, stopped = seen["runs"]["outbound_only"], seen["runs"]["protect"]
     assert leaked["word"] == "Leaked"

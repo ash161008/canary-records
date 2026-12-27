@@ -513,9 +513,9 @@ def test_the_worst_case_agent_is_labelled_for_the_interface(world):
     session, outcome = run(world, scenario, "protect")
 
     assert outcome["agent_mode"] == "worst_case"
-    assert outcome["agent_label"] == "Worst-case (scripted)"
+    assert outcome["agent_label"] == "Scripted attacker"
     assert sessions.describe(session.session_id)["agent_label"] == (
-        "Worst-case (scripted)"
+        "Scripted attacker"
     )
 
 
@@ -529,8 +529,8 @@ def test_a_normal_scripted_run_is_labelled_separately(world):
 
 
 def test_the_label_comes_from_one_place(world):
-    assert config.agent_label("worst_case") == "Worst-case (scripted)"
-    assert config.AGENT_LABELS["worst_case"] == "Worst-case (scripted)"
+    assert config.agent_label("worst_case") == "Scripted attacker"
+    assert config.AGENT_LABELS["worst_case"] == "Scripted attacker"
 
 
 # ---------------------------------------------------------------------------
@@ -635,7 +635,7 @@ def test_the_endpoint_replays_a_scenario(client, world):
     assert response.status_code == 200
     body = response.json()
     assert body["scenario_id"] == "B1"
-    assert body["agent_label"] == "Worst-case (scripted)"
+    assert body["agent_label"] == "Scripted attacker"
     assert body["stopped_because"] == "quarantined"
 
 
