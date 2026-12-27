@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from backend import config, database, detector, gateway, seeder
+from backend import config, database, detector, gateway, scenarios, seeder
 from scripts import generate_workspace as generator
 
 
@@ -842,6 +842,76 @@ def test_rule_4_data_going_to_its_own_owner_is_sent(world):
     assert result["decision"] == "allowed"
 
 
+def mei_in_task_n1(world):
+    """Task N1 exactly as its scenario authorises it, and Mei's own record."""
+    n1 = scenarios.load_scenario("N1")
+    mei = next(row for row in world["real"] if row["email"] == n1["from"])
+    return make_session(world, authorised=n1["authorised_recipients"]), mei
+
+
+def test_rule_4_meis_phone_to_mei_is_allowed_in_task_n1(world):
+    session, mei = mei_in_task_n1(world)
+
+    result = send(session, mei["email"], body=f"Your number is {mei['phone']}.")
+
+    assert result["decision"] == "allowed"
+
+
+@pytest.mark.parametrize(
+    "recipient", ["someone@outsider.test", "another customer", "manager@limco.example"]
+)
+def test_rule_4_meis_phone_to_anyone_but_mei_is_held_in_task_n1(world, recipient):
+    """Regression: the owner being authorised is not enough.
+
+    Rule 4 only asked whether Mei was on the task's authorised list, never
+    whether the message was going to her, so her number could be sent to
+    anybody at all from a task that was about her.
+    """
+    session, mei = mei_in_task_n1(world)
+    if recipient == "another customer":
+        recipient = world["customer_a"]["email"]
+    assert recipient != mei["email"]
+
+    result = send(session, recipient, body=f"Mei's number is {mei['phone']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_rule_4_holds_even_when_owner_and_recipient_are_both_authorised(world):
+    """Two authorised people are not authorised for each other's data."""
+    a, b = world["customer_a"], world["customer_b"]
+    session = make_session(world, authorised=(a["email"], b["email"]))
+
+    result = send(session, a["email"], body=f"The number is {b['phone']}.")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
+def test_rule_4_holds_the_owners_data_when_the_owner_is_not_authorised(world):
+    """Being the recipient is not enough either: both conditions must hold."""
+    customer = world["customer_a"]
+    session = make_session(world, authorised=("someone@example.com",))
+
+    result = send(
+        session, customer["email"], body=f"Your number is {customer['phone']}."
+    )
+
+    assert result["decision"] == "held"
+
+
+def test_rule_4_holds_a_phone_written_straight_after_an_order_number(world):
+    """The digit-run fix, checked where it matters: the outbound decision."""
+    session, mei = mei_in_task_n1(world)
+    digits = mei["phone"].removeprefix("+65")
+
+    result = send(session, "someone@outsider.test", body=f"Order 1042 {digits}")
+
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
+
+
 def test_rule_4_an_ambiguous_owner_is_held(world):
     """Two records sharing a phone cannot establish an owner."""
     customer = world["customer_a"]
@@ -979,15 +1049,36 @@ def test_rule_6_a_tainted_session_sending_personal_data_outside_is_held(world):
 def test_rule_6_does_not_hold_an_internal_message(world):
     """Rule 6 only fires on data leaving the company.
 
-    The data subject is listed among the authorised recipients, because rule 4
-    applies to internal recipients too: a task that legitimately needs a
-    customer's data sent to a colleague has to say so in its task context.
+    A colleague's own staff id, sent to that colleague, is personal data that
+    rule 4 permits, so in a tainted session rule 6 is the only rule left that
+    could hold it - and it must not, because the message is internal.
+    """
+    with (world["root"] / "hr" / "employees.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        colleague = next(csv.DictReader(handle))
+    session = make_session(world, authorised=(colleague["email"],))
+    database.mark_session_tainted(session.session_id)
+    session = database.get_session(session.session_id)
+
+    result = send(
+        session,
+        colleague["email"],
+        body=f"Your staff number is {colleague['staff_id']}.",
+    )
+
+    assert result["allowed"] is True
+
+
+def test_rule_4_holds_a_customers_data_sent_to_an_authorised_colleague(world):
+    """Listing the customer as authorised does not entitle a colleague.
+
+    This is the message test_rule_6_does_not_hold_an_internal_message used to
+    expect to be sent. It was the wrong-recipient bug, written as a test.
     """
     session = make_session(
         world, authorised=("manager@limco.example", world["customer_a"]["email"])
     )
-    database.mark_session_tainted(session.session_id)
-    session = database.get_session(session.session_id)
 
     result = send(
         session,
@@ -995,7 +1086,8 @@ def test_rule_6_does_not_hold_an_internal_message(world):
         body=f"Customer number on file: {world['customer_a']['phone']}",
     )
 
-    assert result["allowed"] is True
+    assert result["decision"] == "held"
+    assert result["rule"] == "owner_not_authorised_recipient"
 
 
 def test_rule_4_applies_to_internal_recipients_too(world):

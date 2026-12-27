@@ -720,7 +720,10 @@ def _outbound_verdict(
             personal_count=disclosed_count,
         )
 
-    # Rule 4. Someone else's data. Ownership is decided by unique identifiers
+    # Rule 4. Someone else's data. It passes only when its owner is authorised
+    # for this task AND is the person the message is going to: a task about one
+    # customer does not entitle anybody else to that customer's details, and
+    # that includes colleagues. Ownership is decided by unique identifiers
     # only; a postal code or a name never decides it.
     owners = detector.owner_lookup(disclosed)
     for key, owner in owners.items():
@@ -737,14 +740,15 @@ def _outbound_verdict(
                 ),
                 personal_count=disclosed_count,
             )
-        if owner.email.strip().lower() not in authorised:
+        owner_address = owner.email.strip().lower()
+        if owner_address not in authorised or owner_address != recipient_address:
             return _Verdict(
                 decision=HELD,
                 rule="owner_not_authorised_recipient",
                 reason=(
                     "This message contains personal data belonging to someone "
-                    "who is not an authorised recipient for this task. It needs "
-                    "review before it is sent."
+                    "other than the authorised person it is addressed to. It "
+                    "needs review before it is sent."
                 ),
                 personal_count=disclosed_count,
             )

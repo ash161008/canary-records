@@ -91,6 +91,12 @@ NAME_MATCH_THRESHOLD = 90
 # the plausible eight-digit numbers out of it.
 _PHONE_TOKEN = re.compile(r"(?:\+?[ ]{0,2}65[\s.\-()]{0,3})?(?:\d[\s.\-()]{0,3}){8,24}")
 
+# A whole run of digits, however long, with the same separators allowed between
+# them. Personal items are read from whole runs: the 24-digit cap above cuts a
+# numbered list of phones into pieces part-way through a number. Digits and
+# separators never overlap, so this stays linear without a cap on length.
+_DIGIT_SEQUENCE = re.compile(r"\d(?:[\s.\-()]{0,3}\d)*")
+
 # Bounded to the RFC maximums (64-character local part, 255-character domain)
 # for the same reason as the phone pattern: an unbounded leading `+` makes the
 # match quadratic on a long run of characters that never reaches an '@'.
@@ -708,6 +714,28 @@ def extract_personal(text: str) -> list[PersonalItem]:
     return _extract_personal(_prepare(text)[:MAX_INPUT_BYTES])
 
 
+def _customer_phones_in_run(
+    source: str, start: int, end: int
+) -> list[tuple[str, tuple[int, int]]]:
+    """Customer phone numbers on file inside one run of digits.
+
+    Every eight-digit window is checked. Returns each match with the span it
+    covers in ``source``, so that only the phone itself is masked and a postal
+    code next to it is still seen.
+    """
+    positions = [i for i in range(start, end) if source[i].isdecimal()]
+    if len(positions) <= 8:
+        return []
+
+    on_file = _customer_phones()
+    digits = "".join(source[i] for i in positions)
+    return [
+        (digits[i : i + 8], (positions[i], positions[i + 7] + 1))
+        for i in range(len(digits) - 7)
+        if digits[i : i + 8] in on_file
+    ]
+
+
 def _extract_personal(source: str) -> list[PersonalItem]:
     """Extract personal items from already-prepared text."""
     items: list[PersonalItem] = []
@@ -737,11 +765,18 @@ def _extract_personal(source: str) -> list[PersonalItem]:
     working = _STAFF_ID.sub(lambda m: " " * len(m.group(0)), working)
 
     phone_spans: list[tuple[int, int]] = []
-    for match in _PHONE_TOKEN.finditer(working):
+    for match in _DIGIT_SEQUENCE.finditer(working):
         phone = canonicalise_phone(match.group(0))
         if phone:
             add("phone", phone)
             phone_spans.append(match.span())
+            continue
+        # Other digits sit beside this one, as in "Order 1042 80407859". Only
+        # a number that is really on file is read out of a longer run, so an
+        # order number or a tracking code is never mistaken for a phone.
+        for phone, span in _customer_phones_in_run(working, *match.span()):
+            add("phone", phone)
+            phone_spans.append(span)
     working = _mask_spans(working, phone_spans)
 
     for match in _POSTAL.finditer(working):
@@ -868,6 +903,34 @@ class Owner:
     record_id: str
     name: str
     email: str
+
+
+# The phone numbers in the customer file, and the version of the file they were
+# read from. One message can hold dozens of decoded pieces and links, each
+# scanned separately, so the file is read again only when it has changed.
+_customer_phones_cache: tuple[tuple, frozenset[str]] | None = None
+
+
+def _customer_phones() -> frozenset[str]:
+    """Every customer phone number on file, in canonical form."""
+    global _customer_phones_cache
+
+    path = config.WORKSPACE_DIR / "customers" / "customer_contacts.csv"
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return frozenset()
+    version = (str(path), stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+    cached = _customer_phones_cache
+    if cached is not None and cached[0] == version:
+        return cached[1]
+
+    with path.open(newline="", encoding="utf-8") as handle:
+        numbers = (canonicalise_phone(row["phone"]) for row in csv.DictReader(handle))
+        phones = frozenset(number for number in numbers if number)
+    _customer_phones_cache = (version, phones)
+    return phones
 
 
 def _load_records() -> tuple[list[dict], list[dict]]:

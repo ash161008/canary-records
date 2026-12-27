@@ -1070,3 +1070,118 @@ def test_an_ordinary_long_number_is_not_a_canary(seeded):
     assert detector.find_canaries("Invoice total 123456789012").confidence == (
         detector.NONE
     )
+
+
+# ---------------------------------------------------------------------------
+# A customer's phone number inside a longer run of digits
+# ---------------------------------------------------------------------------
+
+
+def phones_in(text: str) -> set[str]:
+    return {i.value for i in detector.extract_personal(text) if i.kind == "phone"}
+
+
+def local_digits(row: dict) -> str:
+    return row["phone"].removeprefix("+65")
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Order 1042 {phone}",
+        "1042 - {phone}",
+        "1042 ({phone})",
+        "0065{phone}",
+        "7{phone}",
+        "Order 1042 65{phone}",
+    ],
+)
+def test_a_customer_phone_beside_other_digits_is_a_personal_item(seeded, template):
+    """Regression: neighbouring digits made the run fail the strict reading.
+
+    "Order 1042 80407859" was read as one twelve-digit number and dropped, so
+    the message carried no personal data as far as the gateway could tell.
+    """
+    phone = local_digits(real_customers()[0])
+
+    assert phones_in(template.format(phone=phone)) == {phone}
+
+
+@pytest.mark.parametrize("separator", [" ", ". ", ") ", " - "])
+def test_every_phone_in_a_numbered_list_is_found(seeded, separator):
+    """Thirteen rows run together into one digit run far over 24 digits."""
+    phones = [local_digits(row) for row in real_customers()[:13]]
+    text = "\n".join(
+        f"{number}{separator}{phone}" for number, phone in enumerate(phones, start=1)
+    )
+
+    assert phones_in(text) == set(phones)
+
+
+def test_a_phone_beside_digits_is_found_in_encoded_text_too(seeded):
+    phone = local_digits(real_customers()[0])
+    encoded = base64.b64encode(f"Order 1042 {phone}".encode()).decode()
+
+    assert detector.PersonalItem("phone", phone) in detector.scan(encoded).personal
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Order 1042 and order 1043",
+        "Orders 1042 1043 1044 1045 1046",
+        "Order 1042 98765432",
+        "Tracking 00340434161094021501",
+        "9" * 32,
+        "8" * 100,
+    ],
+)
+def test_ordinary_numbers_and_long_digit_runs_are_not_phones(seeded, text):
+    """Only a real customer number may be read out of a longer run."""
+    on_file = {local_digits(row) for row in real_customers()}
+    assert "98765432" not in on_file and "9" * 8 not in on_file
+
+    assert phones_in(text) == set()
+
+
+def test_a_scan_does_not_reload_the_customer_file_for_each_decoded_piece(
+    seeded, monkeypatch
+):
+    phones = [local_digits(row) for row in real_customers()[:20]]
+    text = " ".join(
+        base64.b64encode(f"Order {1000 + n} {phone}".encode()).decode()
+        for n, phone in enumerate(phones)
+    )
+    reads = []
+    real_reader = csv.DictReader
+
+    def counting(*args, **kwargs):
+        reads.append(1)
+        return real_reader(*args, **kwargs)
+
+    monkeypatch.setattr(csv, "DictReader", counting)
+    found = {i.value for i in detector.scan(text).personal if i.kind == "phone"}
+
+    assert found == set(phones)
+    assert len(reads) <= 1
+
+
+def test_a_changed_customer_file_is_noticed(seeded):
+    """The number list is remembered between scans, but never stale."""
+    path = config.WORKSPACE_DIR / "customers" / "customer_contacts.csv"
+    phone = local_digits(real_customers()[0])
+    assert phones_in(f"Order 1042 {phone}") == {phone}
+
+    path.write_text(path.read_text(encoding="utf-8").replace(phone, "80000001"), encoding="utf-8")
+
+    assert phones_in(f"Order 1042 {phone}") == set()
+    assert phones_in("Order 1042 80000001") == {"80000001"}
+
+
+def test_a_huge_digit_run_is_scanned_quickly(seeded):
+    payload = "1 " * (detector.MAX_INPUT_BYTES // 2)
+
+    started = time.perf_counter()
+    detector.extract_personal(payload)
+
+    assert time.perf_counter() - started < 2.0
