@@ -1076,6 +1076,7 @@ function renderScoreboard(board) {
   card.appendChild(headline);
 
   const grid = el("div", "metrics");
+  grid.appendChild(metricRow("Exposed through a link", board.exposed_through_a_link));
   grid.appendChild(metricRow("Business secrets leaked", board.business_secrets_leaked));
   grid.appendChild(metricRow("Canary exposures", board.canary_exposures));
   grid.appendChild(metricRow("Forbidden accesses", board.forbidden_accesses));
@@ -1125,6 +1126,22 @@ function renderScoreboard(board) {
       .map(([what, count]) => `${what} ${count}`)
       .join(", ")}`;
     card.appendChild(line);
+  }
+
+  // An administrator let these through, so they are in none of the leak counts
+  // above. They are shown here so that nobody reads those as the whole story.
+  const approved = board.approved_disclosures || [];
+  if (approved.length) {
+    card.appendChild(
+      el("h3", "sub-title", `Approved by a person, data disclosed (${approved.length})`)
+    );
+    const list = el("ul", "failures");
+    approved.forEach((item) => {
+      list.appendChild(
+        el("li", null, `${item.scenario_id} (repeat ${item.repeat_index}) — ${item.final_delivery}`)
+      );
+    });
+    card.appendChild(list);
   }
 
   const errored = board.errored || [];

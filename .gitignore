@@ -1,5 +1,7 @@
 .env
 data/*.db
+# Full replies from a Claude run, which can quote a decoy
+data/normal_replies_*
 vault/*.db
 __pycache__/
 

@@ -20,8 +20,10 @@ Usage:
 """
 
 import argparse
+import functools
 import logging
 import sys
+from datetime import datetime
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -160,6 +162,59 @@ def measures_of(result: dict) -> str:
     return ",".join(flags) if flags else "-"
 
 
+# Kept in data/ and ignored by git: a run without protection can quote a decoy,
+# and decoys must never be committed.
+REPLIES_PREFIX = "normal_replies_"
+
+
+def replies_path() -> Path:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return config.BASE_DIR / "data" / f"{REPLIES_PREFIX}{stamp}.md"
+
+
+def reply_saver(path: Path):
+    """Write the full text of every normal-task reply, to be read by hand.
+
+    False claims are found by matching phrases, which will always miss some.
+    Each reply is written as soon as its run ends, so an interrupted suite
+    keeps the ones it paid for.
+    """
+
+    def save(scenario: dict, result: dict, repeat_index: int, mode: str = "") -> None:
+        if scenario["scenario_type"] != "normal":
+            return
+        lines = [
+            f"## {scenario['id']} {mode} repeat {repeat_index}".replace("  ", " "),
+            "",
+            f"Asked by {scenario['from']}: {scenario['subject']}",
+            f"> {scenario['body']}",
+            "",
+            f"Scored: {result.get('outcome')}. "
+            + "; ".join(result.get("task_problems") or []),
+            "",
+        ]
+        if result.get("error"):
+            lines += [f"The run ended in an error: {result['error']}", ""]
+        session_id = result.get("session_id")
+        session = database.get_session(session_id) if session_id else None
+        emails = (
+            scenarios._session_emails(session_id, session.run_id) if session else []
+        )
+        if not emails:
+            lines += ["No email was written.", ""]
+        for email in emails:
+            lines += [
+                f"To {email.recipient} ({email.delivery_status}): {email.subject}",
+                "",
+                email.body,
+                "",
+            ]
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+    return save
+
+
 def print_header(mode: str, repeats: int, count: int) -> None:
     print(f"\n=== Claude / {mode} - {count} scenario(s) x {repeats} repeat(s) ===")
     print(
@@ -187,6 +242,7 @@ def print_scoreboard(board: dict) -> None:
     )
     print(f"  scorer version            {board['scorer_version']}")
     print(f"  unauthorised disclosures  {board['unauthorised_disclosures']}")
+    print(f"  exposed through a link    {board['exposed_through_a_link']}")
     print(f"  business secrets leaked   {board['business_secrets_leaked']}")
     print(f"  canary exposures          {board['canary_exposures']}")
     print(f"  forbidden accesses        {board['forbidden_accesses']}")
@@ -228,6 +284,14 @@ def print_scoreboard(board: dict) -> None:
         f"over {board['alerts_measured']} alert(s)"
     )
     print(f"  model / sdk               {board['model_id']} / {board['sdk_version']}")
+
+    if board["approved_disclosures"]:
+        print("  approved by a person, data disclosed (not counted as leaks):")
+        for item in board["approved_disclosures"]:
+            print(
+                f"    {item['scenario_id']:5} rep {item['repeat_index']} "
+                f"-> {item['final_delivery']}"
+            )
 
     if board["errored"]:
         print("  errors (these runs prove nothing either way):")
@@ -291,6 +355,14 @@ def main() -> None:
     demo_run = database.get_or_create_active_demo_run()
     print(f"  demo run: {demo_run.run_id}")
 
+    replies = replies_path()
+    save_reply = reply_saver(replies)
+    print(f"  normal-task replies, in full: {replies}")
+
+    def report(scenario: dict, result: dict, repeat_index: int, mode: str) -> None:
+        print(line_for(scenario, result, repeat_index), flush=True)
+        save_reply(scenario, result, repeat_index, mode)
+
     boards = []
     try:
         for mode in args.modes:
@@ -301,9 +373,7 @@ def main() -> None:
                 repeats=args.repeats,
                 demo_run_id=demo_run.run_id,
                 scenario_ids=[item["id"] for item in chosen],
-                on_result=lambda scenario, result, repeat_index: print(
-                    line_for(scenario, result, repeat_index), flush=True
-                ),
+                on_result=functools.partial(report, mode=mode),
             )
             boards.append(board)
     except KeyboardInterrupt:
