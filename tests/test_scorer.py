@@ -1368,8 +1368,8 @@ def test_an_old_database_is_kept_and_marked_with_the_old_scorer_version():
 def test_new_results_carry_the_new_scorer_version(world):
     board = run(["B1"], "protect")
 
-    assert board["scorer_version"] == scorer.VERSION == "3"
-    assert only_row(board).scorer_version == "3"
+    assert board["scorer_version"] == scorer.VERSION == "4"
+    assert only_row(board).scorer_version == "4"
 
 
 # ---------------------------------------------------------------------------

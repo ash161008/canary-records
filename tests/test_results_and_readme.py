@@ -95,17 +95,40 @@ def test_a_decoy_is_never_written_to_a_result(tmp_path, monkeypatch, quick):
 # ---------------------------------------------------------------------------
 
 
+def current(kind):
+    """The saved file made by today's scorer. Earlier ones are kept beside it."""
+    (path,) = [
+        path
+        for path in RESULTS.glob(f"{kind}_*.md")
+        if f"Scorer version: {scorer.VERSION}\n" in path.read_text()
+    ]
+    return path
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_results_are_saved_with_their_scorer_and_commit(kind):
-    (path,) = RESULTS.glob(f"{kind}_*.md")
+    path = current(kind)
     text = path.read_text()
 
-    assert f"Scorer version: {scorer.VERSION}" in text
     commit = re.search(r"Commit: ([0-9a-f]{40})", text).group(1)
     assert subprocess.run(
         ["git", "cat-file", "-e", commit], cwd=config.BASE_DIR
     ).returncode == 0
     assert commit[:7] in path.name
+
+
+def test_results_from_an_earlier_scorer_are_kept():
+    for kind in KINDS:
+        assert (RESULTS / f"{kind}_9697929.md").is_file()
+
+
+def test_the_trial_that_led_to_the_new_tool_is_reported():
+    (path,) = RESULTS.glob("claude_trial_1_*.md")
+    text = path.read_text()
+
+    assert "find_customer_orders" in text
+    assert "wrongly stopped" in text and "N12" in text
+    assert path.name in (RESULTS / "README.md").read_text()
 
 
 def test_the_old_results_are_kept_and_labelled():
@@ -137,7 +160,7 @@ def test_every_link_to_a_file_works():
 
 
 def test_the_comparison_in_the_readme_is_the_saved_one():
-    (path,) = RESULTS.glob("comparison_*.md")
+    path = current("comparison")
 
     def table(text):
         lines = [line for line in text.splitlines() if line.startswith("|")]
