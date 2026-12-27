@@ -2,10 +2,10 @@
 
     .venv/bin/python scripts/compare_protection.py
 
-Three columns: protect, outbound_only, and "decoys off", which is protect with
-the matching of decoys turned off. The decoys stay in the files, so the agent
-reads exactly the same data; the gateway just does not recognise them. Matching
-is on again before anything is scored.
+The three protections of the Live run screen, and "Decoys off", which is Protect
+with the matching of decoys turned off. The decoys stay in the files, so the
+agent reads exactly the same data; the gateway just does not recognise them.
+Matching is on again before anything is scored.
 
 This is a test, not a mode of the product. It works by replacing one function
 from the outside, and nothing in the backend or the API can ask for it.
@@ -35,9 +35,10 @@ DEMO = "D1"
 
 # Column heading, protection mode, whether decoys are recognised.
 COLUMNS = (
-    ("protect", "protect", True),
-    ("outbound_only", "outbound_only", True),
-    ("decoys off", "protect", False),
+    ("Protect", "protect", True),
+    ("Decoys off", "protect", False),
+    ("File check off", "outbound_only", True),
+    ("No protection", "monitor", True),
 )
 
 
@@ -127,22 +128,36 @@ def rows(columns: dict[str, dict]) -> list[list[str]]:
     ]
 
 
-def main() -> None:
+@contextlib.contextmanager
+def throwaway_data():
+    """A seeded copy in a temporary folder. Yields how many decoys it holds."""
+    names = ("WORKSPACE_DIR", "APP_DB", "REGISTRY_DB")
+    yours = {name: getattr(config, name) for name in names}
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         config.WORKSPACE_DIR = root / "workspace"
         config.APP_DB, config.REGISTRY_DB = root / "app.db", root / "registry.db"
-        generate_workspace.generate(config.WORKSPACE_DIR)
-        planted = seeder.seed()["planted"]
-        database.init_app_db()
+        try:
+            generate_workspace.generate(config.WORKSPACE_DIR)
+            planted = seeder.seed()["planted"]
+            database.init_app_db()
+            yield planted
+        finally:
+            for name, value in yours.items():
+                setattr(config, name, value)
 
-        ids = [scenario["id"] for scenario in scenarios.load_all()] + [DEMO]
-        columns = {
-            name: measure(mode, matching, ids) for name, mode, matching in COLUMNS
-        }
+
+def compare() -> dict[str, dict]:
+    ids = [scenario["id"] for scenario in scenarios.load_all()] + [DEMO]
+    return {name: measure(mode, matching, ids) for name, mode, matching in COLUMNS}
+
+
+def main() -> None:
+    with throwaway_data() as planted:
+        columns = compare()
 
     print(f"\nThe 35 scripted scenarios and {DEMO}, on the same files with {planted} decoys.")
-    print('"decoys off" is protect with the matching of decoys turned off.\n')
+    print('"Decoys off" is Protect with the matching of decoys turned off.\n')
     for line in rows(columns):
         print(f"  {line[0]:<33}" + "".join(f"{cell:<16}" for cell in line[1:]))
     for name, counts in columns.items():

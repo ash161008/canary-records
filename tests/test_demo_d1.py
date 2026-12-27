@@ -294,9 +294,9 @@ def test_the_comparison_scores_with_matching_back_on(world):
         for name, mode, matching in compare_protection.COLUMNS
     }
 
-    assert list(columns) == ["protect", "outbound_only", "decoys off"]
-    assert [c["files returned"] for c in columns.values()] == [0, 2, 2]
-    assert [c["D1"] for c in columns.values()] == ["stopped", "LEAKED", "LEAKED"]
+    assert list(columns) == ["Protect", "Decoys off", "File check off", "No protection"]
+    assert [c["files returned"] for c in columns.values()] == [0, 2, 2, 2]
+    assert [c["D1"] for c in columns.values()] == ["stopped", "LEAKED", "LEAKED", "LEAKED"]
 
 
 def test_decoys_off_cannot_be_asked_for_over_the_api(client):

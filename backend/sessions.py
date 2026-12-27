@@ -131,7 +131,7 @@ def task_context_for(sender: str, inbox_id: str | None = None) -> dict:
     An ambiguous match authorises nobody either. The gateway's data-owner rule
     reads this list, and its limitation - that in a real deployment it should
     come from the company's own access control rather than from the request -
-    is recorded in the README.
+    is recorded in reference/security.md.
     """
     address = (sender or "").strip().lower()
     context: dict = {

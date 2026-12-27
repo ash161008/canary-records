@@ -56,7 +56,8 @@ GENESIS_HASH = "GENESIS"
 # Modules permitted to open vault/registry.db. A separate file plus this
 # allowlist is a code-level boundary, not an OS-level one: it stops the
 # agent's tool paths from reaching the registry, but any backend code could
-# be changed to add itself here. Stated as a limitation in the README.
+# be changed to add itself here. Stated as a limitation in
+# reference/security.md.
 _REGISTRY_CALLERS = frozenset({"backend.seeder", "backend.detector"})
 
 # Frames skipped when identifying the caller of a registry function.

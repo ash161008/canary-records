@@ -86,5 +86,5 @@ the agent and its tools can never read.
 
 When the Claude agent runs, the incoming email and the tool results the gateway
 has permitted are sent to the Anthropic API as part of inference. Content the
-gateway quarantines is never sent. This is noted in full in the data governance
-section of the README.
+gateway quarantines is never sent. This is noted in full under "Data governance"
+in [reference/security.md](reference/security.md).
