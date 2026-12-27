@@ -276,6 +276,7 @@ function requestName(tool, details, resource) {
     const number = given.order_number || String(resource || "").split("#")[1];
     return number ? `Look up order ${number}` : "Look up an order";
   }
+  if (tool === "find_customer_orders") return "Look up a customer's orders";
   if (tool === "search_customers") return "Search customers";
   if (tool === "send_email") return given.only ? "Send the email" : "Send an email";
   return tool || "";

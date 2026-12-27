@@ -130,7 +130,12 @@ text or from anything the AI says. A missing scope allows nothing.
   records that it happened. If nobody on the ticket matches, the refusal is word
   for word the same whether other customers matched or nobody did, so searching
   cannot be used to guess their details.
-- A search that also reaches a decoy raises an alert. If somebody on the ticket
+- `find_customer_orders` takes one customer's whole email address or ID and
+  returns only the orders that are on the ticket and belong to a customer who is.
+  Anything else, a customer who does not exist included, gets one and the same
+  refusal. It was added after a Claude trial in which a normal task was stopped
+  because no tool could find an order without its number.
+- A lookup that also reaches a decoy raises an alert. If somebody on the ticket
   matched too, only they are returned and the session carries on; if not, the
   session is paused as for any other decoy read.
 - Only the task's own inbox item can be read or listed.
