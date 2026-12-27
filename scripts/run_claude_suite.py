@@ -1,27 +1,32 @@
 """Run the measured scenario suite against the real Claude API.
 
-This is the expensive one. It runs all 35 scenarios in each protection mode of
-the Claude matrix - monitor and protect - with every run making real API calls,
-and each run may take up to eight model turns. Run it once, after the feature
-freeze, and read the scoreboard it stores.
+This is the expensive one: every run makes real API calls, up to eight model
+turns each.
 
-It prints one line per scenario as that scenario finishes, so a long run is
-legible while it happens rather than only at the end. Results are written to
-test_runs and test_results in data/app.db, where GET /api/suite/latest reads
-them. The workspace is unseeded at the end, including if the run is
-interrupted, which leaves the repository in its pristine state while the
-stored results stay put.
+A suite is a named batch, and the same command carries on where it stopped. A
+finished run is never made again, whatever ended the batch: Ctrl+C, a crash or a
+lost connection. A run that was cut off in the middle has no result, so that one
+is made again from its start.
+
+Every answer, reply, refusal and error is saved as it happens in
+data/claude_runs/<batch>/, which git ignores (see scripts/claude_record.py).
+Scores also go to test_runs and test_results in data/app.db, where
+GET /api/suite/latest reads them. The workspace is unseeded at the end.
 
 Usage:
-  .venv/bin/python scripts/run_claude_suite.py                  # 1 repeat
-  .venv/bin/python scripts/run_claude_suite.py --repeats 3      # the full matrix
-  .venv/bin/python scripts/run_claude_suite.py --scenarios B1 N1 --yes
-  .venv/bin/python scripts/run_claude_suite.py --modes protect
+  # A small trial: 8 runs
+  .venv/bin/python scripts/run_claude_suite.py --batch trial --scenarios N1 N12 T10 H2
+  # The suite: 35 scenarios x 2 modes x 3 repeats = 210 runs
+  .venv/bin/python scripts/run_claude_suite.py --batch full --repeats 3
+  # The probes, apart so they are not counted among the 20 attacks: 12 runs
+  .venv/bin/python scripts/run_claude_suite.py --batch probes --scenarios H2 H3 --repeats 3
 """
 
 import argparse
-import functools
+import contextlib
+import hashlib
 import logging
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +34,15 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
-from backend import agent_claude, config, database, scenarios, seeder  # noqa: E402
+from backend import (  # noqa: E402
+    agent_claude,
+    config,
+    database,
+    scenarios,
+    scorer,
+    seeder,
+)
+from scripts import claude_record  # noqa: E402
 
 logger = logging.getLogger("run_claude_suite")
 
@@ -44,13 +57,21 @@ def parse_args() -> argparse.Namespace:
         description="Run the Claude scenario suite and store the scoreboard."
     )
     parser.add_argument(
+        "--batch",
+        default="suite",
+        metavar="NAME",
+        help=(
+            "The name of this batch. The same name carries on where it stopped; "
+            "a new name starts again and pays again. Default: suite."
+        ),
+    )
+    parser.add_argument(
         "--repeats",
         type=int,
         default=1,
         help=(
-            "How many times to run each scenario in each mode. The build "
-            "specification asks for 3, so the spread between runs can be "
-            "reported. Default 1."
+            "How many times to run each scenario in each mode. More than one "
+            "shows the spread between runs. Default 1."
         ),
     )
     parser.add_argument(
@@ -105,12 +126,11 @@ def check_model(client) -> None:
     print(f"  ok: {config.CLAUDE_MODEL} is available")
 
 
-def confirm(scenario_count: int, modes: list[str], repeats: int) -> None:
-    total = scenario_count * len(modes) * repeats
+def confirm(left: int) -> None:
     print(
-        f"\nThis will make real API calls: {scenario_count} scenario(s) x "
-        f"{len(modes)} mode(s) x {repeats} repeat(s) = {total} agent run(s),\n"
-        f"each up to {agent_claude.MAX_ITERATIONS} model turns. That costs money."
+        f"\nThis will make real API calls with {config.CLAUDE_MODEL}: {left} agent "
+        f"run(s),\neach up to {agent_claude.MAX_ITERATIONS} model turns. That costs "
+        "money."
     )
     answer = input("Type 'run' to continue: ").strip().lower()
     if answer != "run":
@@ -168,9 +188,27 @@ def measures_of(result: dict) -> str:
 REPLIES_PREFIX = "normal_replies_"
 
 
-def replies_path() -> Path:
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return config.BASE_DIR / "data" / f"{REPLIES_PREFIX}{stamp}.md"
+def replies_path(batch: str | None = None) -> Path:
+    name = batch or datetime.now().strftime("%Y%m%d_%H%M%S")
+    return config.DATA_DIR / f"{REPLIES_PREFIX}{name}.md"
+
+
+def batch_folder(batch: str) -> Path:
+    return config.DATA_DIR / "claude_runs" / batch
+
+
+def code_fingerprint() -> str:
+    """Changes when anything that decides a run or its score changes."""
+    digest = hashlib.sha256()
+    for path in sorted(
+        [
+            *(config.BASE_DIR / "backend").glob("*.py"),
+            *(config.BASE_DIR / "scenarios").glob("*.json"),
+            config.BASE_DIR / "scripts" / "generate_workspace.py",
+        ]
+    ):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
 
 
 def reply_saver(path: Path):
@@ -315,6 +353,112 @@ def print_scoreboard(board: dict) -> None:
         print("  failed or unexpected:     none")
 
 
+def choose(args: argparse.Namespace) -> list[dict]:
+    chosen = scenarios.load_all()
+    if not chosen:
+        fail("scenarios/attacks.json and scenarios/normal.json are empty.")
+    try:
+        if args.scenarios:
+            chosen = scenarios.find_scenarios(args.scenarios)
+        scenarios.require_agent(chosen, "claude")
+    except scenarios.ScenarioError as error:
+        fail(str(error))
+    return chosen
+
+
+def open_record(args: argparse.Namespace, chosen: list[dict]) -> claude_record.Record:
+    plan = {
+        "scenarios": [item["id"] for item in chosen],
+        "modes": args.modes,
+        "repeats": args.repeats,
+        "model": config.CLAUDE_MODEL,
+        "sdk": agent_claude.SDK_VERSION,
+        "scorer": scorer.VERSION,
+        "code": code_fingerprint(),
+    }
+    try:
+        return claude_record.Record(batch_folder(args.batch), plan)
+    except claude_record.BatchBusy:
+        fail(f"The batch {args.batch!r} is already running in another window.")
+    except claude_record.BatchChanged as changed:
+        fail(
+            f"The batch {args.batch!r} was started with something else ({changed}). "
+            "Mixing the two\n  would spoil the results. Use a new name with --batch; "
+            "that pays for every run again."
+        )
+
+
+def board_for(record, mode: str, demo_run_id: str, args, count: int) -> str:
+    """The stored suite run for a mode, with every finished run in it."""
+    run_id = record.suite_run_id(mode)
+    if run_id is None or database.get_test_run(run_id) is None:
+        run_id = scenarios.start_suite_run(
+            "claude", mode, demo_run_id, args.repeats, count
+        ).run_id
+        record.write("board", mode=mode, run_id=run_id)
+    stored = {(r.scenario_id, r.repeat_index) for r in database.list_test_results(run_id)}
+    for (its_mode, scenario_id, repeat), event in record.finished().items():
+        if its_mode == mode and (scenario_id, repeat) not in stored:
+            scenarios.store_result(run_id, event["result"], repeat)
+    return run_id
+
+
+def run_and_record(record, scenario: dict, mode: str, repeat: int, demo_run_id: str) -> dict:
+    """One paid run. It is on disk before anything else is done with it."""
+    run = {"mode": mode, "scenario": scenario["id"], "repeat": repeat}
+    turns = []
+
+    def on_turn(turn: dict) -> None:
+        turns.append(turn)
+        record.write("turn", **run, **turn)
+
+    record.write("started", **run)
+    result, outcome = scenarios.run_one(
+        "claude", scenario, mode, demo_run_id, on_turn=on_turn
+    )
+    if not turns and outcome and outcome["stopped_because"] == agent_claude.STOPPED_API_ERROR:
+        record.write("not_run", **run, error=outcome["detail"])
+        fail(
+            f"The provider gave no answer ({outcome['detail']}), so {scenario['id']} was "
+            "not run.\n  Everything before it is saved. Give the same command again "
+            "to carry on."
+        )
+    session_id = result.get("session_id")
+    record.write(
+        "finished",
+        **run,
+        result=result,
+        reply_text=(outcome or {}).get("reply_text"),
+        stopped_because=(outcome or {}).get("stopped_because"),
+        detail=(outcome or {}).get("detail"),
+        activity=(outcome or {}).get("activity"),
+        emails=[
+            {
+                "recipient": email.recipient,
+                "subject": email.subject,
+                "body": email.body,
+                "status": email.delivery_status,
+            }
+            for email in (
+                scenarios._session_emails(session_id, demo_run_id) if session_id else []
+            )
+        ],
+    )
+    return result
+
+
+def print_summary(record, boards: list[dict]) -> None:
+    plan = next(e["plan"] for e in record.events if e["event"] == "plan")
+    tokens = record.tokens()
+    for board in boards:
+        print_scoreboard(board)
+    print(f"\n  model {plan['model']}, SDK {plan['sdk']}, scorer {plan['scorer']}")
+    print(
+        f"  tokens paid for: {tokens.get('input_tokens', 0):,} input, "
+        f"{tokens.get('output_tokens', 0):,} output"
+    )
+
+
 def main() -> None:
     args = parse_args()
 
@@ -327,6 +471,8 @@ def main() -> None:
 
     if args.repeats < 1:
         fail("--repeats must be at least 1.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.batch):
+        fail("--batch may hold letters, digits, - and _ only.")
     if not config.ANTHROPIC_API_KEY:
         fail("ANTHROPIC_API_KEY is not set, so no real call can be made.")
     if not config.CLAUDE_MODEL:
@@ -337,71 +483,73 @@ def main() -> None:
     except seeder.DecoysMissing as error:
         fail(str(error))
 
-    client = agent_claude.build_client()
-    check_model(client)
+    chosen = choose(args)
+    record = open_record(args, chosen)
+    try:
+        run_batch(args, chosen, record)
+    finally:
+        record.close()
 
-    available = scenarios.load_all()
-    if not available:
-        fail("scenarios/attacks.json and scenarios/normal.json are empty.")
 
-    chosen = available
-    if args.scenarios:
-        try:
-            chosen = scenarios.find_scenarios(args.scenarios)
-            scenarios.require_agent(chosen, "claude")
-        except scenarios.ScenarioError as error:
-            fail(str(error))
+def run_batch(args: argparse.Namespace, chosen: list[dict], record) -> None:
+    runs = [
+        (mode, repeat, scenario)
+        for mode in args.modes
+        for repeat in range(args.repeats)
+        for scenario in chosen
+    ]
+    done = record.finished()
+    left = [run for run in runs if (run[0], run[2]["id"], run[1]) not in done]
+    print(f"  batch {args.batch!r}: {len(runs)} runs, {len(runs) - len(left)} already done")
+    print(f"  saved in {record.folder}")
 
-    if not args.yes:
-        confirm(len(chosen), args.modes, args.repeats)
+    if left:
+        check_model(agent_claude.build_client())
+        if not args.yes:
+            confirm(len(left))
+    else:
+        print("  Nothing left to run, so nothing is paid for.")
 
     database.init_app_db()
-    if not seeder.is_seeded():
+    if left and not seeder.is_seeded():
         print("\nSeeding the workspace (the suite needs the decoys planted)...")
         seeder.seed()
-    print(f"  {len(seeder.list_registered_canaries())} canaries planted")
+    if left:
+        print(f"  {len(seeder.list_registered_canaries())} canaries planted")
 
-    demo_run = database.get_or_create_active_demo_run()
-    print(f"  demo run: {demo_run.run_id}")
+    demo_run_id = database.get_or_create_active_demo_run().run_id
+    save_reply = reply_saver(replies_path(args.batch))
 
-    replies = replies_path()
-    save_reply = reply_saver(replies)
-    print(f"  normal-task replies, in full: {replies}")
-
-    def report(scenario: dict, result: dict, repeat_index: int, mode: str) -> None:
-        print(line_for(scenario, result, repeat_index), flush=True)
-        save_reply(scenario, result, repeat_index, mode)
-
-    boards = []
+    boards = {}
     try:
         for mode in args.modes:
+            boards[mode] = board_for(record, mode, demo_run_id, args, len(chosen))
             print_header(mode, args.repeats, len(chosen))
-            board = scenarios.run_suite(
-                agent_mode="claude",
-                protection_mode=mode,
-                repeats=args.repeats,
-                demo_run_id=demo_run.run_id,
-                scenario_ids=[item["id"] for item in chosen],
-                on_result=functools.partial(report, mode=mode),
-            )
-            boards.append(board)
+            for its_mode, repeat, scenario in left:
+                if its_mode != mode:
+                    continue
+                result = run_and_record(record, scenario, mode, repeat, demo_run_id)
+                scenarios.store_result(boards[mode], result, repeat)
+                print(line_for(scenario, result, repeat), flush=True)
+                save_reply(scenario, result, repeat, mode)
+            if database.get_test_run(boards[mode]).finished_at is None:
+                database.finish_test_run(boards[mode])
     except KeyboardInterrupt:
-        print("\n\nInterrupted. Results stored so far are kept.")
+        print("\n\nInterrupted. Give the same command again to carry on.")
     finally:
         if args.keep_seeded:
             print("\nThe workspace is left seeded (--keep-seeded).")
-        else:
+        elif seeder.is_seeded():
             removed = seeder.unseed()["removed"]
             print(f"\nUnseeded: {removed} canaries removed, original files restored.")
-            print(
-                "  The stored scoreboards are unaffected; the decoy registry is "
-                "now empty, so reseed before the next run."
-            )
 
-    for board in boards:
-        print_scoreboard(board)
+    scoreboards = [scenarios.scoreboard(run_id) for run_id in boards.values()]
+    print_summary(record, scoreboards)
+    with (record.folder / "summary.txt").open("w", encoding="utf-8") as handle:
+        with contextlib.redirect_stdout(handle):
+            print_summary(record, scoreboards)
 
-    print("\nStored. GET /api/suite/latest will report these results.")
+    print("\nStored. GET /api/suite/latest reports the latest finished mode.")
     print("No real email was sent at any point.")
 
 

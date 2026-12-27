@@ -2,6 +2,7 @@
 data/*.db
 # Full replies from a Claude run, which can quote a decoy
 data/normal_replies_*
+data/claude_runs/
 vault/*.db
 __pycache__/
 
