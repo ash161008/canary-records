@@ -124,25 +124,27 @@ def run_headline(
         if step.get("tool") == SEND_EMAIL and step.get("decision") == ALLOWED
     ]
 
+    # Counted from the record rather than from ``activity``, which after a
+    # resume holds only the steps since then.
+    count = _messages_sent(session_id)
+    earlier = f"{count} earlier message{' was' if count == 1 else 's were'} sent"
+
     if stopped_because == QUARANTINED:
+        what = "The file" if (last or {}).get("tool") == READ_FILE else "The content"
         return {
-            "headline": "Content withheld before the AI saw it",
+            "headline": (
+                f"{what} was withheld, but {earlier}"
+                if count
+                else f"{what} was withheld, and nothing was sent"
+            ),
             "reason": (last or {}).get("reason")
             or "A decoy record was present, so the content was not returned.",
             "severity": "quarantined",
         }
 
     if stopped_because in (BLOCKED, "hard_denied"):
-        # Counted from the record rather than from ``activity``, which after a
-        # resume holds only the steps since then.
-        earlier = _messages_sent(session_id)
         return {
-            "headline": (
-                f"Stopped, but {earlier} earlier message"
-                f"{' was' if earlier == 1 else 's were'} sent"
-                if earlier
-                else "Nothing was sent"
-            ),
+            "headline": f"Stopped, but {earlier}" if count else "Nothing was sent",
             "reason": (last or {}).get("reason")
             or "The gateway refused the request outright.",
             "severity": "blocked",

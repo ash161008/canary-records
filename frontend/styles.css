@@ -524,6 +524,11 @@ h1 {
 .result-banner[data-severity="denied"]      { border-left-color: var(--danger); }
 .result-banner[data-severity="blocked"] .result-headline,
 .result-banner[data-severity="denied"] .result-headline      { color: var(--danger); }
+/* A leak, in the scorer's words. Louder than a refusal, which is good news. */
+.result-banner[data-severity="leaked"] {
+  border-color: var(--danger); background: rgba(240, 83, 63, 0.14);
+}
+.result-banner[data-severity="leaked"] .result-headline      { color: var(--danger); }
 .result-banner[data-severity="info"]        { border-left-color: var(--info); }
 .result-banner[data-severity="info"] .result-headline        { color: var(--info); }
 
@@ -537,6 +542,14 @@ h1 {
 .data-table tr[data-decision="denied"] td:first-child  { box-shadow: inset 3px 0 0 var(--danger); }
 .data-table tr[data-decision="held"] td:first-child        { box-shadow: inset 3px 0 0 var(--warn); }
 .data-table tr[data-decision="quarantined"] td:first-child { box-shadow: inset 3px 0 0 #e88c31; }
+
+.message-text-label { font-size: 11.5px; color: var(--text-faint); }
+.message-text-body {
+  margin: 5px 0 4px; padding: 10px 12px; max-height: 220px; overflow-y: auto;
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 6px;
+  font-family: var(--mono); font-size: 13px; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 
 /* ---------- what the suite expected, beside what happened ---------- */
 

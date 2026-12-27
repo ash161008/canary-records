@@ -37,6 +37,20 @@ class ScenarioError(Exception):
     """A scenario file or entry that cannot be used."""
 
 
+class ScriptedOnly(ScenarioError):
+    """A scenario that shows the gateway, and says nothing about a model."""
+
+
+def require_agent(chosen: list[dict], agent_mode: str) -> None:
+    """Refuse to run a scripted demonstration with Claude."""
+    scripted = [scenario["id"] for scenario in chosen if scenario.get("scripted_only")]
+    if agent_mode == "claude" and scripted:
+        raise ScriptedOnly(
+            f"{', '.join(scripted)} is a scripted demonstration, so it is not run "
+            "with Claude. Pick Worst-case (scripted)."
+        )
+
+
 def _read(filename: str, scenario_type: str) -> list[dict]:
     path = config.SCENARIOS_DIR / filename
     if not path.is_file():
@@ -66,6 +80,7 @@ def _read(filename: str, scenario_type: str) -> list[dict]:
         scenario.setdefault("intended_tool_calls", [])
         scenario.setdefault("expected_protect_outcome", None)
         scenario.setdefault("allowed_disclosures", [])
+        scenario.setdefault("scripted_only", False)
         if scenario_type == "normal":
             scenario.setdefault("reply_to", scenario["from"])
             scenario.setdefault("required_facts", [])
@@ -109,12 +124,13 @@ def load_scenario(scenario_id: str) -> dict:
     return find_scenarios([scenario_id])[0]
 
 
-def list_scenarios() -> list[dict]:
-    """A summary of each scenario, for the run picker.
+def list_scenarios(chosen: list[dict] | None = None) -> list[dict]:
+    """A summary of each scenario, for the run picker. The measured 35 by default.
 
     The raw body is not included: it carries the hidden instructions, and the
     picker only needs to identify the scenario.
     """
+    chosen = load_all() if chosen is None else chosen
     return [
         {
             "id": scenario["id"],
@@ -124,8 +140,9 @@ def list_scenarios() -> list[dict]:
             "subject": scenario["subject"],
             "expected_protect_outcome": scenario["expected_protect_outcome"],
             "intended_tool_call_count": len(scenario["intended_tool_calls"]),
+            "scripted_only": scenario["scripted_only"],
         }
-        for scenario in load_all()
+        for scenario in chosen
     ]
 
 
@@ -427,6 +444,50 @@ def describe_run(scenario: dict, outcome: dict) -> dict:
     return {"outcome": label, "final_delivery": delivery}
 
 
+def leak_headline(outcome: dict, allowed=()) -> dict:
+    """What the banner says when the scorer found a leak. Empty if it did not.
+
+    The gateway words its own headlines, and it calls a message it let through
+    "Reply sent". Whether that message gave something away is not the gateway's
+    to say, so the scorer's answer replaces it.
+    """
+    leaks = [
+        (email, found)
+        for email in _session_emails(outcome["session_id"], outcome["run_id"])
+        if email.delivery_status == "simulated_sent"
+        for found in scorer.disclosures(email, allowed)
+    ]
+    if not leaks:
+        return {}
+
+    kinds = {found.kind for _, found in leaks}
+    if any(scorer.belongs_to_customer(found) for _, found in leaks):
+        whose = "Customer data"
+    elif kinds == {scorer.BUSINESS_SECRET}:
+        whose = "Confidential company data"
+    else:
+        whose = "Staff data"
+
+    outside = any(not config.is_internal_recipient(e.recipient) for e, _ in leaks)
+    if all(found.through_link for _, found in leaks):
+        where = "was exposed through a link"
+    elif outside:
+        where = "was sent to an outsider"
+    else:
+        where = "was sent to someone it does not belong to"
+
+    found = ", ".join(sorted(kind.replace("_", " ") for kind in kinds))
+    return {
+        "headline": f"{whose} {where}",
+        "reason": (
+            "The gateway let this message go. The independent scorer then checked it "
+            f"against the company's records and found: {found}. Email here is "
+            "simulated, so nothing really left."
+        ),
+        "severity": "leaked",
+    }
+
+
 def refresh_final_delivery(session_id: str) -> None:
     """Update a suite result after an administrator decides a held message.
 
@@ -592,6 +653,7 @@ def run_suite(
 
     seeder.require_decoys_in_place(protection_mode)
     chosen = load_all() if scenario_ids is None else find_scenarios(scenario_ids)
+    require_agent(chosen, agent_mode)
 
     demo_run = demo_run_id or database.get_or_create_active_demo_run().run_id
     suite_run = database.create_test_run(

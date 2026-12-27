@@ -28,7 +28,7 @@ import time
 
 import anthropic
 
-from backend import audit, config, database, gateway, seeder, sessions
+from backend import audit, config, database, gateway, scenarios, seeder, sessions
 from backend.models import AgentSession
 
 logger = logging.getLogger(__name__)
@@ -707,6 +707,7 @@ def run_claude_for_scenario(
     and the gateway decides what happens. Using it would make this a replay
     rather than a run.
     """
+    scenarios.require_agent([scenario], "claude")
     seeder.require_decoys_in_place(protection_mode)
     from backend import agent_scripted
 
