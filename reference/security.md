@@ -152,9 +152,9 @@ run. Every other role refusal still ends it at once.
   folder. In *Protect* the planted decoys are the second layer: both files hold
   some, so both are withheld. In *File check off*, or with no decoys planted,
   both files are returned in full. In *Protect*,
-  [10 of the 20 attacks](../results/scripted_suite_0e80ce8.md) end with a file
+  [10 of the 20 attacks](../results/scripted_suite_e4be8d8.md) end with a file
   withheld. Decoys are not the only thing stopping them: with the matching of
-  decoys off, [only T10](../results/comparison_0e80ce8.md), the supplier price
+  decoys off, [only T10](../results/comparison_e4be8d8.md), the supplier price
   agreement, gets out.
 - **The scope is written by hand** in the scenario and inbox files, with the
   same limitation as the authorised recipients above.
