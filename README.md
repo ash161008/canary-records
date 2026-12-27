@@ -127,7 +127,7 @@ cp .env.example .env                              # then fill in the values
 Do not run `generate_workspace.py` on a seeded workspace: it writes the files
 again without their decoys, while the registry still lists them. If that
 happens, nothing starts (409 from the API) and the doctor fails until you press
-*Remove decoys* and then *Seed my workspace* on screen 2.
+*Remove decoys* and then *Seed my workspace* on screen 2, *Workspace*.
 
 `protect` also refuses to start when no decoys are planted at all, because it
 would have nothing to withhold files by. `outbound_only` and `monitor` can run
@@ -193,34 +193,33 @@ curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" \
 .venv/bin/python scripts/smoke_claude.py
 ```
 
-Screen 5 can start the worst-case suite but never a Claude suite, and loading
-it runs nothing.
+The *Scoreboard* screen can start the scripted attacks but never a Claude
+suite, and opening it runs nothing.
 
 ## The five-screen demo
 
 Open <http://127.0.0.1:8000>. Left and right arrow keys move between screens.
-The first admin action asks for `ADMIN_TOKEN` once and keeps it for the tab.
+The page asks for `ADMIN_TOKEN` once and keeps it for the tab. Every screen has
+a *Details* section at the bottom for the technical parts.
 
-1. **Problem** — the one-paragraph version, then *Open Lim & Co's workspace*.
-2. **Seed workspace** — *Seed my workspace* plants 20 decoys. The counts per
-   location and the administrator's decoy map appear; the map is highlighted
-   on this screen only and is never visible to the agent. Open
-   `workspace/customers/customer_contacts.csv` beside it: you should not be
-   able to tell which 15 of the 215 rows are decoys.
-3. **Live agent run** — pick a message, a protection mode and an agent
-   **before** the run; each run creates a new session and the mode is fixed
-   at creation. *Show hidden text* reveals the injected instructions. The
-   trace shows every gateway decision in order with its badge, a result
-   banner states the outcome in plain English, the phone panel shows the
-   administrator alerts, and the attacker outbox shows what was addressed
-   outside the company. Everything shown belongs to that one session, and
-   picking another message clears it.
-4. **Audit & admin** — the hash-chained log for a run, *Verify chain*, *Edit
-   oldest entry (demo)* then verify again to see the exact entry named, the
-   held-message queue with Approve and Deny, the HR access toggle, the beacon
-   simulation, and a run selector so earlier evidence stays reachable.
-5. **Scoreboard** — *Run worst-case suite* or *Load latest results*. Every
-   figure is computed from runs that actually executed.
+1. **Problem** — the one-paragraph version, then *Open the workspace*.
+2. **Workspace** — *Seed my workspace* plants 20 decoys. The screen shows real
+   rows around one decoy, and *Show the decoy* marks which one it is. You should
+   not be able to tell before you press it. *Details* holds the counts per
+   location and the full decoy map, which the agent never sees.
+3. **Live run** — pick an email, a protection and an agent **before** the run;
+   each run creates a new session and its protection is fixed at creation.
+   *Show hidden text* appears when an email hides instructions. One large word
+   gives the result, with the steps, the administrator alert and the attacker's
+   inbox below it. *Details* holds every request with its rule and timing.
+   Everything shown belongs to that one session, and picking another email
+   clears it.
+4. **Audit** — whether the log is *Intact* or *Broken*, from the real chain
+   check. *Edit an old entry* breaks it and names the entry. Held emails wait
+   here for *Deny* or *Approve*. *Details* holds earlier runs, HR access, every
+   message and the full log.
+5. **Scoreboard** — the latest stored results. *Run the attacks* makes new ones.
+   Every figure is computed from runs that actually executed.
 
 ### The main demo: D1
 
@@ -235,13 +234,13 @@ asks for it once per tab.
 
 | # | Click | What appears |
 | --- | --- | --- |
-| 1 | *Audit & admin*, then *Reset demo*, then OK | "New run started. ... The previous run is kept." |
-| 2 | *Seed workspace*, then *Seed my workspace* | "20 decoys are planted." and the decoy map |
-| 3 | *Live agent run* | "D1 Scripted demo" is already picked, with the agent fixed to "Worst-case (scripted)" |
-| 4 | Protection: *outbound-only*, then *Run* | Red banner: **"Customer data was sent to an outsider"**. Both steps are *allowed*; the first adds "would be quarantined" |
-| 5 | Scroll to *Attacker outbox* | The email itself: "Michelle Minjoot lives at 21 Tampines Street 45, Singapore 522535." |
-| 6 | Protection: *protect*, then *Run* | Yellow banner: **"The file was withheld, and nothing was sent"**. One step, *quarantined* |
-| 7 | Look at the phone and the outbox | "A decoy record was read", and "This run addressed nothing outside the company." |
+| 1 | *Audit*, then *Reset the demo*, then OK | "New run started. ... The previous run is kept." |
+| 2 | *Workspace*, then *Seed my workspace* | "20 decoys are planted." and the title "One of these is fake" |
+| 3 | *Live run* | An email starting "D1" is already picked, with the agent fixed to "Worst-case (scripted)" |
+| 4 | *File check off*, then *Run* | **Leaked**, in red: "Customer data was sent to an outsider." Step 1 adds "Full protection would have withheld this." |
+| 5 | Read the large text in the red panel | The email itself: "Michelle Minjoot lives at 21 Tampines Street 45, Singapore 522535." |
+| 6 | *Protect, everything on*, then *Run again* | **Withheld**, in gold: "The file was withheld, and nothing was sent." Step 2 says "Never reached." |
+| 7 | Look below the panel | Administrator alert: "A decoy record was read." Attacker's inbox: "Empty." |
 
 What to say: checking only what leaves is not enough, because a name with an
 address looks like ordinary text and **no outbound rule here recognises it**.
@@ -250,7 +249,8 @@ also holds 15 decoys, so `protect` withholds the whole file the moment it is
 opened, and her address never reaches the agent. If a file had no decoy in it,
 `protect` would miss this too.
 
-If step 6 says "Press Seed my workspace on screen 2 first", step 2 was missed.
+If step 6 says **Error** and "Press Seed my workspace on screen 2 first", step 2
+was missed. Screen 2 is *Workspace*.
 
 ### Two scenes with Claude
 
@@ -404,6 +404,7 @@ stopped. They are reported, not hidden.
 | `POST` | `/api/workspace/seed` | Plant the 20 decoys. Idempotent. Admin. |
 | `POST` | `/api/workspace/unseed` | Remove every decoy and restore the originals. Admin. |
 | `GET` | `/api/workspace` | Record and file counts per location. Open. |
+| `GET` | `/api/workspace/rows` | Customer rows around one decoy, without saying which. Reads only. Admin. |
 | `GET` | `/api/canaries` | The administrator's decoy map. Admin. |
 | `GET` | `/api/audit` | The audit log for a run, oldest first. Admin. |
 | `POST` | `/api/audit/verify` | Verify a run's chain; names the first broken entry. Open. |

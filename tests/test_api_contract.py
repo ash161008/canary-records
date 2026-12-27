@@ -151,6 +151,7 @@ def backend_keys(world):
             ("/api/health", False),
             ("/api/agents", False),
             ("/api/workspace", False),
+            ("/api/workspace/rows", True),
             ("/api/canaries", True),
             ("/api/inbox", False),
             ("/api/scenarios", False),

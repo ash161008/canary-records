@@ -39,12 +39,20 @@ HARNESS_NAME = "_browser_check.html"
 # The probe reports what only the layout engine knows, into the <title>.
 PROBE = """
 <script>
-sessionStorage.setItem("adminToken", "browser-check-token");
+if (!new URLSearchParams(location.search).get("notoken")) {
+  sessionStorage.setItem("adminToken", "browser-check-token");
+}
 window.addEventListener("load", () => {
-  const measure = () => {
+  const measure = async () => {
     const root = document.documentElement;
+    // The technical tables are inside closed Details sections. Open them, or
+    // the width and clipping checks would pass without measuring anything.
+    document.querySelectorAll("details").forEach((n) => { n.open = true; });
+    await new Promise((done) => setTimeout(done, 1200));
     const clipped = [];
-    document.querySelectorAll(".count-value, .count-label, .headline-value").forEach((n) => {
+    let measured = 0;
+    document.querySelectorAll(".count-value, .count-label, .score-number").forEach((n) => {
+      if (n.getClientRects().length) measured += 1;
       if (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1) {
         clipped.push((n.className || "") + ":" + (n.textContent || "").slice(0, 32));
       }
@@ -63,6 +71,7 @@ window.addEventListener("load", () => {
       agentOptions: agents ? agents.options.length : -1,
       agentTexts: agents ? Array.from(agents.options).map((o) => o.textContent) : [],
       clipped: clipped,
+      measured: measured,
       past: past.slice(0, 8),
     });
   };
@@ -90,6 +99,13 @@ window.addEventListener("load", () => {
     await wait(700);
   };
 
+  const protect = (mode) =>
+    document.querySelector(`input[name="protection"][value="${mode}"]`).click();
+  const run = async () => {
+    document.getElementById("run-button").click();
+    await wait(2500);
+  };
+
   const query = new URLSearchParams(location.search);
   if (query.get("frame")) {
     // Chrome will not open a window as narrow as a phone, so a frame stands in.
@@ -110,14 +126,17 @@ window.addEventListener("load", () => {
         runs: {},
       };
       for (const mode of ["outbound_only", "protect"]) {
-        await pick("protection-select", mode);
-        document.getElementById("run-button").click();
-        await wait(2500);
-        const headline = banner.querySelector(".result-headline");
+        protect(mode);
+        await run();
+        const word = banner.querySelector(".result-word");
+        const quoted = document.querySelector("#leaked-email .leaked-text");
         seen.runs[mode] = {
-          headline: headline.textContent,
-          colour: getComputedStyle(headline).color,
-          reason: banner.querySelector(".result-reason").textContent,
+          word: word.textContent,
+          colour: getComputedStyle(word).color,
+          headline: banner.querySelector(".result-said").textContent,
+          quoted: quoted ? quoted.textContent : null,
+          kicker: document.getElementById("result-kicker").parentNode.textContent,
+          plain: document.getElementById("run-steps").textContent,
           status: document.getElementById("run-status").textContent.trim(),
           steps: Array.from(document.querySelectorAll("#trace-table tbody tr")).map(
             (row) => row.cells[1].textContent + " " + row.dataset.decision
@@ -129,6 +148,46 @@ window.addEventListener("load", () => {
       danger.style.color = "var(--danger)";
       document.body.appendChild(danger);
       seen.danger = getComputedStyle(danger).color;
+      document.title = JSON.stringify(seen);
+    });
+  } else if (query.get("notoken")) {
+    window.prompt = () => null; // the person closes the question
+    reporting(async () => {
+      await wait(1500);
+      protect("outbound_only");
+      await run();
+      document.title = JSON.stringify({
+        word: document.querySelector(".result-word").textContent,
+        result: document.getElementById("result").textContent,
+        page: document.body.innerText,
+      });
+    });
+  } else if (query.get("refused")) {
+    reporting(async () => {
+      await wait(1500);
+      await pick("message-select", "scenario:T1");
+      await run();
+      document.title = JSON.stringify({
+        word: document.querySelector(".result-word").textContent,
+        tone: document.getElementById("result").dataset.tone,
+        reason: document.querySelector(".result-reason").textContent,
+        quoted: document.querySelectorAll(".leaked-text").length,
+      });
+    });
+  } else if (query.get("decoy")) {
+    reporting(async () => {
+      await wait(1800);
+      const look = () => ({
+        rows: document.querySelectorAll("#customer-rows > li").length,
+        marked: document.querySelectorAll("#customer-rows .is-decoy").length,
+        note: document.getElementById("decoy-note").textContent,
+      });
+      const seen = [look()];
+      for (let press = 0; press < 2; press += 1) {
+        document.getElementById("decoy-toggle").click();
+        await wait(900);
+        seen.push(look());
+      }
       document.title = JSON.stringify(seen);
     });
   } else if (query.get("change")) {
@@ -364,24 +423,60 @@ def test_changing_the_message_takes_the_last_run_off_the_screen(server, harness)
 # ---------------------------------------------------------------------------
 
 
-def test_the_main_demo_on_screen_3(server, harness):
+def test_the_main_demo_on_the_live_run_screen(server, harness):
     seen = measure(server, harness, "run", 1440, query="?demo=1", budget=20000)
 
-    assert seen["chosen"].startswith("D1 Scripted demo")
+    assert seen["chosen"].startswith("D1, ")
     assert (seen["agent"], seen["agentLocked"]) == ("Worst-case (scripted)", True)
 
     leaked, stopped = seen["runs"]["outbound_only"], seen["runs"]["protect"]
-    assert leaked["headline"] == "Customer data was sent to an outsider"
+    assert leaked["word"] == "Leaked"
+    assert leaked["headline"] == "Customer data was sent to an outsider."
+    assert leaked["quoted"] == leaked["outbox"][0]
+    assert "Full protection would have withheld this." in leaked["plain"]
     assert leaked["colour"] == seen["danger"]
     assert leaked["steps"] == ["read_file allowed", "send_email allowed"]
     assert leaked["outbox"] == [
         "Michelle Minjoot lives at 21 Tampines Street 45, Singapore 522535."
     ]
 
-    assert stopped["headline"] == "The file was withheld, and nothing was sent"
+    assert stopped["word"] == "Withheld"
+    assert stopped["headline"] == "The file was withheld, and nothing was sent."
+    assert stopped["quoted"] is None
     assert stopped["colour"] != seen["danger"]
     assert stopped["steps"] == ["read_file quarantined"]
     assert stopped["outbox"] == []
+
+    for shown in (leaked, stopped):
+        assert "Scripted agent" in shown["kicker"]
+        assert "Synthetic data" in shown["kicker"]
+
+
+def test_without_the_token_a_leak_is_named_but_not_quoted(server, harness):
+    seen = measure(server, harness, "run", 1440, query="?notoken=1", budget=20000)
+
+    assert seen["word"] == "Leaked"
+    assert "administrator token is needed" in seen["result"]
+    assert "21 Tampines Street 45" not in seen["page"]
+
+
+def test_a_refused_run_that_sent_an_empty_email_is_not_a_leak(server, harness):
+    seen = measure(server, harness, "run", 1440, query="?refused=1", budget=20000)
+
+    assert (seen["word"], seen["tone"]) == ("Refused", "refused")
+    assert "held no data" in seen["reason"]
+    assert seen["quoted"] == 0
+
+
+def test_the_decoy_is_marked_only_while_the_button_says_so(server, harness):
+    hidden, shown, again = measure(
+        server, harness, "seed", 1440, query="?decoy=1", budget=20000
+    )
+
+    assert hidden["rows"] == shown["rows"] == again["rows"] == 11
+    assert (hidden["marked"], shown["marked"], again["marked"]) == (0, 1, 0)
+    assert hidden["note"] == again["note"] == ""
+    assert "does not exist" in shown["note"]
 
 
 # ---------------------------------------------------------------------------
@@ -394,4 +489,5 @@ def test_the_records_per_location_counts_are_not_clipped(server, harness, width)
     """The path and the count both have to fit, at both widths."""
     reported = measure(server, harness, "seed", width)
 
+    assert reported["measured"] == 18  # nine locations, a name and a count each
     assert reported["clipped"] == [], reported["clipped"]
