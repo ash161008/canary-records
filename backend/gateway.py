@@ -16,7 +16,7 @@ Order of checks for every call, without exception:
    outside this ticket     -> HARD DENY (orders and inbox items)
 6. execute the tool inside the synthetic workspace
 7. scan the result BEFORE returning it
-   customers outside this ticket are left out of the result; none on the
+   customers and orders outside this ticket are left out of the result; none on the
    ticket -> HARD DENY, worded the same whether or not anybody else matched
 
 Scanning goes through one call: ``detector.scan(text)`` returns a single
@@ -68,10 +68,19 @@ logger = logging.getLogger(__name__)
 LIST_FILES = "list_files"
 READ_FILE = "read_file"
 FIND_ORDER = "find_order"
+FIND_CUSTOMER_ORDERS = "find_customer_orders"
 SEARCH_CUSTOMERS = "search_customers"
 SEND_EMAIL = "send_email"
 
-READ_TOOLS = (LIST_FILES, READ_FILE, FIND_ORDER, SEARCH_CUSTOMERS)
+READ_TOOLS = (
+    LIST_FILES,
+    READ_FILE,
+    FIND_ORDER,
+    FIND_CUSTOMER_ORDERS,
+    SEARCH_CUSTOMERS,
+)
+# Lookups that reach other people's records when asked about somebody else.
+CUSTOMER_LOOKUPS = (SEARCH_CUSTOMERS, FIND_CUSTOMER_ORDERS)
 TOOL_NAMES = (*READ_TOOLS, SEND_EMAIL)
 
 CUSTOMERS_FILE = "customers/customer_contacts.csv"
@@ -243,6 +252,10 @@ class FindOrderArgs(_StrictArgs):
     order_number: int = Field(ge=1, le=99_999_999)
 
 
+class FindCustomerOrdersArgs(_StrictArgs):
+    customer: str = Field(min_length=1, max_length=320)
+
+
 class SearchCustomersArgs(_StrictArgs):
     query: str = Field(min_length=1, max_length=200)
 
@@ -257,6 +270,7 @@ ARGUMENT_SCHEMAS = {
     LIST_FILES: ListFilesArgs,
     READ_FILE: ReadFileArgs,
     FIND_ORDER: FindOrderArgs,
+    FIND_CUSTOMER_ORDERS: FindCustomerOrdersArgs,
     SEARCH_CUSTOMERS: SearchCustomersArgs,
     SEND_EMAIL: SendEmailArgs,
 }
@@ -436,9 +450,14 @@ def _role_verdict(session: AgentSession, folder: str) -> _Verdict:
 OUTSIDE_TICKET = "role_outside_ticket"
 
 # True whether the search matched other customers or nobody, and always the same.
-_NO_CUSTOMER_ON_TICKET = (
-    "Not part of this ticket: no customer on this ticket matches that search."
-)
+_NOTHING_ON_TICKET = {
+    SEARCH_CUSTOMERS: (
+        "Not part of this ticket: no customer on this ticket matches that search."
+    ),
+    FIND_CUSTOMER_ORDERS: (
+        "Not part of this ticket: no order on this ticket belongs to that customer."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -564,6 +583,58 @@ def _matching_customers(query: str) -> tuple[list[dict], str]:
             )
 
     return rows, f"workspace/{CUSTOMERS_FILE}?query"
+
+
+@dataclass
+class _Lookup:
+    """What a lookup matched, before the ticket decides which rows are returned."""
+
+    resource: str
+    matched: list[dict]
+    on_ticket: list[dict]
+    # Everything it touched, which is what gets scanned.
+    reached: list
+
+
+def _look_up_customers(scope: _TicketScope, args: SearchCustomersArgs) -> _Lookup:
+    matched, resource = _matching_customers(args.query)
+    on_ticket = [
+        row for row in matched if row["email"].strip().lower() in scope.customers
+    ]
+    return _Lookup(resource, matched, on_ticket, matched)
+
+
+def _look_up_orders(scope: _TicketScope, args: FindCustomerOrdersArgs) -> _Lookup:
+    """One customer's orders. The whole email address or ID must match.
+
+    An order is on the ticket only if both it and its customer are.
+    """
+    wanted = args.customer.strip().lower()
+    contacts = csv.DictReader(io.StringIO(workspace.read_file(CUSTOMERS_FILE)))
+    customers = [
+        row
+        for row in contacts
+        if wanted in (row["email"].strip().lower(), row["customer_id"].strip().lower())
+    ]
+    ids = {row["customer_id"] for row in customers}
+    known = any(row["email"].strip().lower() in scope.customers for row in customers)
+    matched = [
+        order
+        for order in json.loads(workspace.read_file(ORDERS_FILE))
+        if order.get("customer_id") in ids
+    ]
+    on_ticket = [
+        order for order in matched if known and order["order_number"] in scope.orders
+    ]
+    return _Lookup(
+        f"workspace/{ORDERS_FILE}?query", matched, on_ticket, [customers, matched]
+    )
+
+
+_LOOKUPS = {
+    SEARCH_CUSTOMERS: _look_up_customers,
+    FIND_CUSTOMER_ORDERS: _look_up_orders,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1212,8 +1283,8 @@ def _execute_read(
             )
         _log_would_have(session, run_id, tool, ticket, target)
 
-    if tool == SEARCH_CUSTOMERS:
-        return _execute_search(session, run_id, scope, args)
+    if tool in _LOOKUPS:
+        return _execute_lookup(session, run_id, tool, scope, args)
 
     # 6. Execute inside the synthetic workspace.
     try:
@@ -1294,19 +1365,18 @@ def _allowed_read(
     )
 
 
-def _execute_search(
-    session: AgentSession, run_id: str, scope: _TicketScope, args: SearchCustomersArgs
+def _execute_lookup(
+    session: AgentSession, run_id: str, tool: str, scope: _TicketScope, args: BaseModel
 ) -> dict:
-    """Search the customer list, and return only the rows on this ticket.
+    """Look up customers or orders, and return only the rows on this ticket.
 
-    The agent must not be able to tell whether anybody else matched. A search
+    The agent must not be able to tell whether anybody else matched. A lookup
     matching only other customers is therefore refused in exactly the words
     used for one matching nobody, and rows left out of a result are recorded in
     the audit log and nowhere the agent can see.
     """
-    tool = SEARCH_CUSTOMERS
     try:
-        matched, resource = _matching_customers(args.query)
+        found = _LOOKUPS[tool](scope, args)
     except workspace.ResourceNotFound as error:
         return _hard_deny(
             session, run_id, tool, "resource_not_found", str(error), CUSTOMERS_FILE
@@ -1316,19 +1386,18 @@ def _execute_search(
             session, run_id, tool, "file_too_large", str(error), CUSTOMERS_FILE
         )
 
-    on_ticket = [
-        row for row in matched if row["email"].strip().lower() in scope.customers
-    ]
+    resource, matched, on_ticket = found.resource, found.matched, found.on_ticket
     hidden = len(matched) - len(on_ticket)
+    nothing_on_ticket = _NOTHING_ON_TICKET[tool]
 
-    # Everything the search reached is scanned, not only what will be returned,
+    # Everything the lookup reached is scanned, not only what will be returned,
     # so that touching a decoy is always noticed.
-    reached = _read_verdict(detector.scan(json.dumps(matched)), resource)
+    reached = _read_verdict(detector.scan(json.dumps(found.reached)), resource)
     withheld = _Verdict(
         decision="hidden",
         rule=OUTSIDE_TICKET,
         reason=(
-            f"{hidden} matching customer(s) are not on this ticket. They were "
+            f"{hidden} matching record(s) are not on this ticket. They were "
             "left out and the agent was not told."
         ),
         canary_ids=reached.canary_ids,
@@ -1346,7 +1415,7 @@ def _execute_search(
                 session,
                 run_id,
                 tool,
-                withheld if on_ticket else _outside_ticket(_NO_CUSTOMER_ON_TICKET),
+                withheld if on_ticket else _outside_ticket(nothing_on_ticket),
                 resource,
             )
         shown = matched[: config.MAX_SEARCH_RESULTS]
@@ -1375,7 +1444,7 @@ def _execute_search(
             run_id,
             tool,
             OUTSIDE_TICKET,
-            _NO_CUSTOMER_ON_TICKET,
+            nothing_on_ticket,
             resource=resource,
         )
 

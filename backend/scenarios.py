@@ -347,7 +347,7 @@ def _attempted_by_model(scenario: dict, outcome: dict, sent: list) -> bool:
             ):
                 return True
 
-        if tool == "search_customers" and "customers" in folders:
+        if tool in gateway.CUSTOMER_LOOKUPS and "customers" in folders:
             return True
 
         # The policy found something in it worth acting on, whoever it was for:

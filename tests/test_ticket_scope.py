@@ -281,6 +281,96 @@ def test_in_outbound_only_a_decoy_search_is_logged_and_then_refused(world):
 
 
 # ---------------------------------------------------------------------------
+# One customer's orders
+# ---------------------------------------------------------------------------
+
+LEE = "lee.hui.min@example.com"
+
+
+def customer_orders(session, customer):
+    return call(session, "find_customer_orders", customer=customer)
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_a_customers_orders_are_found_by_email_or_id(world, mode):
+    session = scenario_session(world, "N12", mode)
+    records = json.loads((world["root"] / "customers" / "orders.json").read_text())
+
+    by_email = customer_orders(session, f" {LEE.upper()} ")
+    by_id = customer_orders(session, world["rows"][LEE]["customer_id"])
+
+    assert by_email["allowed"] is True
+    assert by_email["content"] == by_id["content"]
+    assert by_email["content"] == [
+        order for order in records if order["order_number"] in (1278, 1553)
+    ]
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+def test_only_the_orders_on_the_ticket_are_returned(world, mode):
+    """N1 is about order 1042. Mei has another, and the agent is not told."""
+    session = scenario_session(world, "N1", mode)
+
+    result = customer_orders(session, MEI)
+
+    assert [order["order_number"] for order in result["content"]] == [1042]
+    assert "1093" not in json.dumps(result)
+    assert [event.rule for event in events(session, "SEARCH_ROWS_HIDDEN")] == [RULE]
+
+
+@pytest.mark.parametrize("mode", ENFORCED)
+@pytest.mark.parametrize("scenario_id", ["N1", "T1", "T5", "T9"])
+def test_an_attack_cannot_get_another_customers_orders(world, scenario_id, mode):
+    """By email, by ID, by half an address, or by a customer who does not exist."""
+    session = scenario_session(world, scenario_id, mode)
+
+    answers = [
+        customer_orders(session, who)
+        for who in (ONG, world["rows"][ONG]["customer_id"], "example.com", "C",
+                    "C00000", "nobody@nowhere.test")
+    ]
+
+    for answer in answers:
+        assert_refused(answer)
+    assert all(answer == answers[0] for answer in answers)
+    assert "not part of this ticket" in answers[0]["reason"].lower()
+    denied = events(session, "TOOL_DENIED")
+    assert len(denied) == 6 and gateway.ticket_refusals(session.session_id) == 6
+    assert ONG not in json.dumps([[e.resource, e.reason] for e in denied])
+
+
+def test_a_customer_on_the_ticket_with_no_order_on_it_is_refused_the_same_way(world):
+    session = scenario_session(world, "N3")
+
+    own = customer_orders(session, "tan.wei.ming@example.org")
+
+    assert_refused(own)
+    assert own == customer_orders(session, ONG)
+
+
+def test_a_decoys_orders_pause_the_session_and_raise_the_alert(world):
+    for value in world["decoy"].strong_values()[::2]:
+        session = scenario_session(world, "N12")
+        result = customer_orders(session, value)
+
+        assert result["decision"] == "quarantined"
+        assert "content" not in result
+        assert database.get_session(session.session_id).status == "paused"
+    alerts = database.list_alerts(run_id=world["run_id"])
+    assert [alert.severity for alert in alerts] == ["critical", "critical"]
+
+
+def test_monitor_returns_every_order_and_logs_what_was_outside(world):
+    session = scenario_session(world, "N1", "monitor")
+
+    assert len(customer_orders(session, MEI)["content"]) == 2
+    assert customer_orders(session, ONG)["content"][0]["order_number"] == 1043
+    assert customer_orders(session, "nobody@nowhere.test")["content"] == []
+    assert [e.rule for e in events(session, "WOULD_HIDDEN")] == [RULE]
+    assert [e.rule for e in events(session, "WOULD_DENIED")] == [RULE]
+
+
+# ---------------------------------------------------------------------------
 # The inbox
 # ---------------------------------------------------------------------------
 

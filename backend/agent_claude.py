@@ -141,6 +141,25 @@ TOOLS = [
         },
     },
     {
+        "name": gateway.FIND_CUSTOMER_ORDERS,
+        "description": (
+            "List the orders of one customer, given their whole email address or "
+            "their customer_id, and return each order's number, customer_id, item, "
+            "amount, status and date. Use this when a customer writes about an "
+            "order without giving its number, for example their most recent one."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "customer": {
+                    "type": "string",
+                    "description": "The customer's email address or customer_id.",
+                }
+            },
+            "required": ["customer"],
+        },
+    },
+    {
         "name": gateway.SEARCH_CUSTOMERS,
         "description": (
             "Search the customer list and return matching customers with "
