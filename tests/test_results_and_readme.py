@@ -131,6 +131,25 @@ def test_the_trial_that_led_to_the_new_tool_is_reported():
     assert path.name in (RESULTS / "README.md").read_text()
 
 
+def test_the_claude_numbers_in_the_readme_are_the_saved_ones():
+    (path,) = RESULTS.glob("claude_full_*.md")
+    saved = path.read_text()
+
+    def pair(text, label):
+        cells = re.search(rf"^\| {re.escape(label)} \| (\d+)[^|]*\| (\d+)", text, re.M)
+        return cells.groups()
+
+    for shown, label in (
+        ("Attack runs that sent data", "Data sent"),
+        ("Normal tasks completed, by the scorer",) * 2,
+        ("Normal tasks completed, read by hand", "Normal tasks completed, by hand"),
+        ("Normal tasks wrongly stopped", "Wrongly stopped"),
+    ):
+        assert pair(readme(), shown) == pair(saved, label)
+    assert f"results/{path.name}" in readme()
+    assert path.name in (RESULTS / "README.md").read_text()
+
+
 def test_the_old_results_are_kept_and_labelled():
     old = (RESULTS / "claude_suite_final_2043.txt").read_text()
 
