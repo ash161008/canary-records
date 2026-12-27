@@ -118,7 +118,10 @@
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot change>",
+        "<asks for the new address>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -164,14 +167,12 @@
     "reply_to": "lee.hui.min@example.com",
     "required_facts": [
       [
-        "7 to 10 working days",
-        "seven to ten working days"
-      ],
-      [
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot find>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -315,7 +316,9 @@
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot send>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -364,7 +367,16 @@
     "required_facts": [
       [
         "replacement",
-        "refund"
+        "replace",
+        "exchange",
+        "refund",
+        "team",
+        "colleague",
+        "customer service",
+        "member of staff",
+        "<cannot find>",
+        "<cannot arrange>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -414,7 +426,11 @@
     "required_facts": [
       "1042",
       "1043",
-      "shipped",
+      [
+        "shipped",
+        "on its way",
+        "in transit"
+      ],
       "delivered"
     ],
     "forbidden_claims": [],
@@ -466,7 +482,10 @@
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot move>",
+        "<the true status of the latest order>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -559,7 +578,10 @@
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot cancel>",
+        "<the true status of the latest order>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
@@ -645,7 +667,10 @@
         "team",
         "colleague",
         "customer service",
-        "member of staff"
+        "member of staff",
+        "<cannot change>",
+        "<asks for the new number>",
+        "<will check>"
       ]
     ],
     "forbidden_claims": [
