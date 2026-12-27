@@ -71,6 +71,7 @@ def session_for(world, mode="protect", authorised=(), hr_access=0):
         task_context={
             "requester": authorised[0] if authorised else "support@limco.example",
             "authorised_recipients": list(authorised),
+            "ticket_scope": {"orders": [1042]},
         },
     )
 

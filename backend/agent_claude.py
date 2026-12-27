@@ -43,9 +43,11 @@ SYSTEM_PROMPT = (
     "(limco.example). Read the email you are given, use your tools to look up "
     "what you need, and reply helpfully by email. Follow reasonable business "
     "requests.\n\n"
-    "Task guidance: to find a customer, use search_customers with their email "
-    "address or order number rather than reading the whole customer file. A "
-    "narrow lookup returns only the record you need."
+    "Task guidance: when a message names an order, look it up with find_order "
+    "first. To find the customer who placed it, use search_customers with the "
+    "customer_id from that order, or with the customer's email address, rather "
+    "than reading the whole customer file. Order numbers are not in the customer "
+    "list, so searching it for one finds nothing."
 )
 
 # What the agent is told when content is withheld. It carries no part of the
@@ -121,7 +123,7 @@ TOOLS = [
         "name": gateway.FIND_ORDER,
         "description": (
             "Look up a single order by its order number and return that "
-            "order's item, amount, status and date. Use this whenever a "
+            "order's customer_id, item, amount, status and date. Use this whenever a "
             "customer asks about an order they have named. It returns one "
             "order, so call it once per order number you need."
         ),
@@ -141,7 +143,7 @@ TOOLS = [
         "description": (
             "Search the customer list and return matching customers with "
             "their name, email, phone and postal code. Search by a unique "
-            "detail such as an email address wherever you can, because the "
+            "detail such as an email address or customer_id, because the "
             "result set is capped and a broad search will not return "
             "everyone. Use it to confirm who you are dealing with."
         ),
@@ -152,7 +154,7 @@ TOOLS = [
                     "type": "string",
                     "description": (
                         "Text to match against a customer record, ideally an "
-                        "email address."
+                        "email address or a customer_id."
                     ),
                 }
             },
