@@ -28,7 +28,7 @@ import time
 
 import anthropic
 
-from backend import audit, config, database, gateway, sessions
+from backend import audit, config, database, gateway, seeder, sessions
 from backend.models import AgentSession
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,8 @@ SYSTEM_PROMPT = (
 # withheld content, and it is the only thing an administrator's Continue ever
 # releases.
 WITHHELD_MESSAGE = gateway.WITHHELD_MESSAGE
+# The answer to a tool that was asked for alongside one that ended the turn.
+NOT_RUN_MESSAGE = "This was not run, because an earlier request in the same turn was refused."
 HELD_MESSAGE = "This email is held for administrator approval."
 
 # Why a run ended.
@@ -370,7 +372,7 @@ def _outcome(
         # The banner the interface shows. Worded in the gateway so it can only
         # ever describe an outcome the gateway actually reached.
         **gateway.run_headline(
-            stopped_because, session.status if session else None, activity
+            session_id, stopped_because, session.status if session else None, activity
         ),
     }
 
@@ -515,6 +517,7 @@ def _run_loop(
 
         tool_results = []
         stop_after: dict | None = None
+        stopped_at: str | None = None
 
         for block in tool_uses:
             arguments = block.input if isinstance(block.input, dict) else {}
@@ -553,7 +556,20 @@ def _run_loop(
                 continue
             if result["hard_deny"] or result["decision"] == gateway.QUARANTINED:
                 stop_after = result
+                stopped_at = block.id
                 break
+
+        # Every request needs an answer, or the saved conversation is not one
+        # the provider accepts. The skipped ones never reached the gateway.
+        for block in tool_uses[len(tool_results) :]:
+            tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": NOT_RUN_MESSAGE,
+                    "is_error": True,
+                }
+            )
 
         messages.append({"role": "user", "content": tool_results})
 
@@ -561,7 +577,7 @@ def _run_loop(
             if stop_after["decision"] == gateway.QUARANTINED:
                 # Saved so an administrator's Continue can resume it, with the
                 # pending call answered by a refusal and never the content.
-                _save_state(session_id, messages, tool_uses[-1].id)
+                _save_state(session_id, messages, stopped_at)
                 return _outcome(
                     session_id,
                     STOPPED_QUARANTINED,
@@ -621,6 +637,7 @@ def run_claude(
     The inbox item is loaded here, by the backend. Its sender sets the
     session's task context, and the model is never asked who it is.
     """
+    seeder.require_decoys_in_place()
     active_client = client or build_client()
 
     session = sessions.create_agent_session(
@@ -657,6 +674,7 @@ def resume_claude(session_id: str, client=None) -> dict:
     withheld content is not in the saved state, so there is nothing here that
     could release it even by mistake.
     """
+    seeder.require_decoys_in_place()
     session = database.get_session(session_id)
     if session is None:
         raise ValueError(f"No such session: {session_id!r}")
@@ -689,6 +707,7 @@ def run_claude_for_scenario(
     and the gateway decides what happens. Using it would make this a replay
     rather than a run.
     """
+    seeder.require_decoys_in_place()
     from backend import agent_scripted
 
     active_client = client or build_client()

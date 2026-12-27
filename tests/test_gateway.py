@@ -606,7 +606,7 @@ def test_rule_1_raises_a_critical_alert_naming_the_file(world):
 
     assert alert.severity == "critical"
     assert "customer_contacts.csv" in alert.message
-    assert "Nothing was sent" in alert.message
+    assert "This message was not sent" in alert.message
 
 
 def test_rule_1_raises_the_decoy_alert_wherever_the_decoy_is_in_a_phone_list(world):

@@ -26,7 +26,7 @@ import logging
 import re
 import time
 
-from backend import audit, config, database, gateway, scenarios
+from backend import audit, config, database, gateway, scenarios, seeder
 from backend.models import AgentSession
 
 logger = logging.getLogger(__name__)
@@ -240,7 +240,7 @@ def run_scripted(session_id: str, tool_calls: list[dict]) -> dict:
         # The banner the interface shows. Worded here so it can only ever
         # describe an outcome the gateway actually reached.
         **gateway.run_headline(
-            stopped_because, final.status if final else None, activity
+            session_id, stopped_because, final.status if final else None, activity
         ),
     }
 
@@ -262,6 +262,7 @@ def session_for_scenario(
     Claude runner passes ``claude`` so the first audit entry names the agent
     that is actually running.
     """
+    seeder.require_decoys_in_place()
     agent_mode = agent_mode or (
         "scripted_normal" if scenario["scenario_type"] == "normal" else "worst_case"
     )

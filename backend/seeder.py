@@ -527,13 +527,68 @@ def is_seeded() -> bool:
     return bool(list_registered_canaries(status="active"))
 
 
+class DecoysMissing(Exception):
+    """Decoys are registered that are no longer in their files."""
+
+
+def missing_decoys() -> list[str]:
+    """The ids of registered decoys that are not where they were planted.
+
+    The registry only says what was planted. Regenerating the workspace, or
+    restoring one file, takes the decoys out and leaves the registry as it was,
+    and then nothing withholds the files they used to protect.
+    """
+    texts: dict[str, str] = {}
+
+    def text_of(relative: str) -> str:
+        if relative not in texts:
+            path = _path(relative)
+            texts[relative] = path.read_text(encoding="utf-8") if path.is_file() else ""
+        return texts[relative]
+
+    missing = []
+    for canary in list_registered_canaries(status="active"):
+        values = canary.strong_values()
+        planted = canary.location.removeprefix("workspace/")
+        places = [(planted, value) for value in values]
+        if canary.canary_type == "customer":
+            # Orders carry the customer id alone, and are withheld because of it.
+            places.append((ORDERS_JSON, values[-1]))
+        if canary.canary_type == "salary":
+            staff_id, email = values
+            places = [(planted, staff_id), (EMPLOYEES_CSV, staff_id), (EMPLOYEES_CSV, email)]
+        if any(value not in text_of(relative) for relative, value in places):
+            missing.append(canary.id)
+    return missing
+
+
+def require_decoys_in_place() -> None:
+    """Refuse to go on if the registry and the files disagree.
+
+    An unseeded workspace is fine: nothing is registered, so nothing is
+    missing. The message gives counts only, since anybody may see it.
+    """
+    init_registry()
+    missing = len(missing_decoys())
+    if missing:
+        planted = len(list_registered_canaries(status="active"))
+        raise DecoysMissing(
+            f"{missing} of {planted} registered decoys are missing from their files, "
+            "so nothing would protect those files. The workspace was probably "
+            "regenerated while it was seeded. To fix it, press 'Remove decoys' and "
+            "then 'Seed my workspace' on screen 2."
+        )
+
+
 def seed(decoy_seed: int = DECOY_SEED) -> dict:
     """Plant the decoys and register them. Idempotent.
 
     Seeding an already seeded workspace plants nothing and creates no
-    duplicate registry rows.
+    duplicate registry rows. It is refused if the decoys are registered but no
+    longer in their files, rather than reporting them as planted.
     """
     init_registry()
+    require_decoys_in_place()
 
     existing = list_registered_canaries(status="active")
     if existing:
@@ -617,6 +672,7 @@ def summary(seeded: bool | None = None, planted: int = 0, removed: int = 0) -> d
     return {
         "seeded": bool(canaries) if seeded is None else seeded,
         "canary_count": len(canaries),
+        "decoys_missing": len(missing_decoys()),
         "planted": planted,
         "removed": removed,
         "canaries_per_location": per_location,

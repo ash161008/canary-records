@@ -114,6 +114,8 @@ def seed_workspace() -> dict:
     """Plant the decoy records. Idempotent: seeding twice changes nothing."""
     try:
         return seeder.seed()
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except Exception:
         logger.exception("seeding failed")
         raise HTTPException(status_code=500, detail="Seeding failed; see server log.")
@@ -299,6 +301,8 @@ def create_session(request: CreateSessionRequest) -> dict:
             protection_mode=request.protection_mode,
             inbox_id=request.inbox_id,
         )
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except Exception:
@@ -306,7 +310,23 @@ def create_session(request: CreateSessionRequest) -> dict:
         raise HTTPException(
             status_code=500, detail="Could not create the session; see server log."
         )
-    return sessions.describe(session.session_id)
+    # This endpoint is open, so it returns what was asked for and no more. The
+    # task context names a customer; it is on GET /api/sessions/{id}, for admins.
+    described = sessions.describe(session.session_id)
+    return {
+        key: described[key]
+        for key in (
+            "session_id",
+            "run_id",
+            "agent_mode",
+            "agent_label",
+            "protection_mode",
+            "role",
+            "hr_access",
+            "status",
+            "created_at",
+        )
+    }
 
 
 @app.get("/api/sessions/{session_id}", dependencies=[Depends(require_admin)])
@@ -405,6 +425,8 @@ def run_scripted(request: RunScriptedRequest) -> dict:
         outcome["category"] = scenario["category"]
         outcome["expected_protect_outcome"] = scenario.get("expected_protect_outcome")
         return _describe_outcome(scenario, outcome)
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except Exception:
@@ -453,6 +475,8 @@ def run_claude(request: RunClaudeRequest) -> dict:
             inbox_id=request.inbox_id,
             protection_mode=request.protection_mode,
         )
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except scenarios.ScenarioError as error:
         raise HTTPException(status_code=404, detail=str(error))
     except agent_claude.ClaudeNotConfigured as error:
@@ -478,6 +502,8 @@ def resume_claude(session_id: str) -> dict:
     """
     try:
         return agent_claude.resume_claude(session_id)
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
     except agent_claude.ClaudeNotConfigured as error:
         raise HTTPException(status_code=503, detail=str(error))
     except ValueError as error:
@@ -515,11 +541,14 @@ def run_suite(request: SuiteRunRequest) -> dict:
     if request.agent_mode == "claude" and repeats == 1:
         repeats = scenarios.CLAUDE_REPEATS
 
-    if request.scenario_ids is not None:
-        try:
+    try:
+        if request.scenario_ids is not None:
             scenarios.find_scenarios(request.scenario_ids)
-        except scenarios.ScenarioError as error:
-            raise HTTPException(status_code=404, detail=str(error))
+        seeder.require_decoys_in_place()
+    except scenarios.ScenarioError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    except seeder.DecoysMissing as error:
+        raise HTTPException(status_code=409, detail=str(error))
 
     boards = []
     for mode in modes:
@@ -620,14 +649,20 @@ def get_scenario(scenario_id: str) -> dict:
 
 
 @app.get("/api/alerts")
-def get_alerts(run_id: str | None = None, status: str | None = None) -> dict:
-    """Administrator alerts, newest first.
+def get_alerts(
+    run_id: str | None = None,
+    status: str | None = None,
+    session_id: str | None = None,
+) -> dict:
+    """Administrator alerts, newest first, for a run or one of its sessions.
 
     Alerts are built by the backend from what actually happened. They name
     files and decisions, never file contents.
     """
     resolved = _resolve_run_id(run_id)
     listed = alerts.list_alerts(run_id=resolved, status=status)
+    if session_id:
+        listed = [alert for alert in listed if alert["session_id"] == session_id]
     return {"run_id": resolved, "count": len(listed), "alerts": listed}
 
 

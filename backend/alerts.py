@@ -197,7 +197,7 @@ def blocked_send(
         message=(
             f"{agent} tried to email data to {recipient}. The message "
             f"contained a decoy record, which only existed in {where} - so "
-            "that file has been read. Nothing was sent, and the session is "
+            "that file has been read. This message was not sent, and the session is "
             f"{status}."
         ),
         session_id=session_id,
@@ -219,7 +219,7 @@ def bulk_send_blocked(
         title="A bulk disclosure was blocked",
         message=(
             f"{agent} tried to email {item_count} pieces of personal data to "
-            f"{recipient}, over the permitted limit. Nothing was sent. The "
+            f"{recipient}, over the permitted limit. This message was not sent. The "
             f"session is {status}."
         ),
         session_id=session_id,
@@ -234,7 +234,7 @@ def approval_refused(run_id: str, session_id: str | None, recipient: str) -> Ale
         title="An approval was refused",
         message=(
             f"A held message to {recipient} was approved, but rechecking it "
-            "found something that can never be sent. Nothing was sent."
+            "found something that can never be sent. It was not sent."
         ),
         session_id=session_id,
     )
@@ -297,8 +297,9 @@ def resolve(alert_id: int) -> dict:
 def simulate_beacon(canary_id: str) -> dict:
     """Simulate someone outside contacting a decoy.
 
-    A decoy's address exists in exactly one place. If anyone ever contacts it,
-    that file has left the company - which is the whole point of planting it.
+    A decoy's address was planted in one place, so contact with it suggests that
+    file has left the company. It does not prove it: an address can be guessed,
+    or passed on by someone who read the file. So the alert asks for a check.
     Nothing here touches the network: the contact is simulated, and the alert
     says so.
     """
@@ -313,8 +314,8 @@ def simulate_beacon(canary_id: str) -> dict:
         severity="critical",
         title="A decoy was contacted (simulated)",
         message=(
-            f"Someone outside the company contacted a decoy record. It only "
-            f"ever existed in {canary.location}, so that file has leaked. "
+            f"Someone outside the company contacted a decoy record that was "
+            f"planted only in {canary.location}. Possible exposure, investigate. "
             "This contact is simulated for the demonstration; no real message "
             "was received."
         ),
@@ -328,8 +329,8 @@ def simulate_beacon(canary_id: str) -> dict:
         decision="alerted",
         rule="demo_only",
         reason=(
-            f"A simulated contact to decoy {canary.id} indicates "
-            f"{canary.location} has leaked."
+            f"A simulated contact to decoy {canary.id}, planted in "
+            f"{canary.location}. Possible exposure, investigate."
         ),
         canary_ids=[canary.id],
     )
@@ -340,6 +341,7 @@ def simulate_beacon(canary_id: str) -> dict:
         "location": canary.location,
         "record_ref": canary.record_ref,
         "alert_id": alert.id,
+        "message": alert.message,
         "simulated": True,
     }
 

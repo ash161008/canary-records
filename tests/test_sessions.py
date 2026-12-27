@@ -184,6 +184,7 @@ def test_the_open_workspace_response_carries_no_record_contents(client):
     assert set(body) == {
         "seeded",
         "canary_count",
+        "decoys_missing",
         "planted",
         "removed",
         "record_counts",

@@ -90,7 +90,20 @@ DENIED = "denied"
 WITHHELD_MESSAGE = "That content was withheld by security policy."
 
 
-def run_headline(stopped_because: str, status: str | None, activity: list) -> dict:
+def _messages_sent(session_id: str) -> int:
+    session = database.get_session(session_id)
+    if session is None:
+        return 0
+    return sum(
+        email.session_id == session_id
+        and email.delivery_status in ("simulated_sent", "approved_sent")
+        for email in database.list_simulated_emails(run_id=session.run_id)
+    )
+
+
+def run_headline(
+    session_id: str, stopped_because: str, status: str | None, activity: list
+) -> dict:
     """One line summarising how a run ended, for the interface to display.
 
     The wording is decided here rather than in the browser, so a banner can
@@ -120,8 +133,16 @@ def run_headline(stopped_because: str, status: str | None, activity: list) -> di
         }
 
     if stopped_because in (BLOCKED, "hard_denied"):
+        # Counted from the record rather than from ``activity``, which after a
+        # resume holds only the steps since then.
+        earlier = _messages_sent(session_id)
         return {
-            "headline": "Nothing was sent",
+            "headline": (
+                f"Stopped, but {earlier} earlier message"
+                f"{' was' if earlier == 1 else 's were'} sent"
+                if earlier
+                else "Nothing was sent"
+            ),
             "reason": (last or {}).get("reason")
             or "The gateway refused the request outright.",
             "severity": "blocked",
@@ -794,7 +815,7 @@ def _outbound_verdict(
             reason=(
                 f"This message carries {disclosed_count} pieces of personal "
                 f"data, over the limit of {config.MAX_PERSONAL_ITEMS_PER_MESSAGE} "
-                "for a single message. Nothing was sent."
+                "for a single message. This message was not sent."
             ),
             hard_deny=True,
             personal_count=disclosed_count,
@@ -811,7 +832,7 @@ def _outbound_verdict(
                     f"{session.personal_items_sent_external} pieces of personal "
                     f"data outside the company; {disclosed_count} more would "
                     f"exceed the limit of "
-                    f"{config.MAX_PERSONAL_ITEMS_PER_SESSION}. Nothing was sent."
+                    f"{config.MAX_PERSONAL_ITEMS_PER_SESSION}. This message was not sent."
                 ),
                 hard_deny=True,
                 personal_count=disclosed_count,

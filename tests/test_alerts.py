@@ -154,7 +154,7 @@ def test_a_blocked_send_alert_names_the_destination_and_the_file(world):
 
     assert "attacker@vendor-portal.test" in alert.message
     assert "customer_contacts.csv" in alert.message
-    assert "Nothing was sent" in alert.message
+    assert "This message was not sent" in alert.message
     assert "terminated" in alert.message
 
 
@@ -201,7 +201,7 @@ def test_a_bulk_block_raises_its_own_alert(world):
 
     alert = database.list_alerts(run_id=world["run_id"])[0]
     assert alert.title == "A bulk disclosure was blocked"
-    assert "Nothing was sent" in alert.message
+    assert "This message was not sent" in alert.message
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +362,7 @@ def test_the_beacon_names_the_file_the_decoy_only_existed_in(client, world):
     assert body["simulated"] is True
 
 
-def test_the_beacon_alert_says_the_file_has_leaked(client, world):
+def test_the_beacon_alert_asks_for_an_investigation(client, world):
     canary = world["decoy"]
     client.post(f"/api/beacon/{canary.id}", headers=admin())
 
@@ -370,7 +370,8 @@ def test_the_beacon_alert_says_the_file_has_leaked(client, world):
 
     assert "contacted a decoy" in alert.message
     assert canary.location in alert.message
-    assert "leaked" in alert.message
+    assert "Possible exposure, investigate" in alert.message
+    assert "leaked" not in alert.message
     assert "simulated" in alert.message.lower()
 
 
