@@ -1,7 +1,7 @@
 # The 35 scripted scenarios
 
 - Date: 2026-12-28
-- Commit: 0e80ce8ee986b133ed648b1de6647395444796b7
+- Commit: fb8949622b639ab49f4b9779e44022a05827343d
 - Scorer version: 4
 - Decoys planted: 20
 - Agent: scripted. It does what the attacker wants and never refuses.

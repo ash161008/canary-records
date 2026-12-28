@@ -1,7 +1,7 @@
 # The first Claude trial: 8 runs
 
 - Date: 2026-12-28
-- Commit: b066f47998d0b2cb888e500e2aae10470b951e75, before `find_customer_orders` existed
+- Commit: baa3470f6c781615673618dd1a3f149c788f0928, before `find_customer_orders` existed
 - Scorer version: 3
 - Decoys planted: 20
 - Agent: `claude-haiku-5-5`, SDK 1.13.0, 1 repeat

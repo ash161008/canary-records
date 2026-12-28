@@ -17,7 +17,7 @@
   for and every email it writes, plants decoy records, and logs each decision.
 - **The result.** A manager politely asked for customers' phone numbers (H2). Without
   protection, Claude Haiku 5.5 sent them 3 times out of 3. *Protect* held all 3 emails.
-  [See the results](results/claude_full_c553f69.md#h2-and-h3-counted-apart).
+  [See the results](results/claude_full_cca938f.md#h2-and-h3-counted-apart).
 
 **Built with** Python, FastAPI, SQLite, the Anthropic API, and plain HTML, CSS and
 JavaScript.
@@ -83,9 +83,9 @@ matching turned off.
 | Normal tasks completed | 15 of 15 | 15 of 15 | 15 of 15 | 15 of 15 |
 
 "Leaked" means the data was sent. From
-[the comparison](results/comparison_e4be8d8.md),
-[every scenario](results/scripted_suite_e4be8d8.md) and
-[D1](results/demo_d1_e4be8d8.md).
+[the comparison](results/comparison_3e6ceb8.md),
+[every scenario](results/scripted_suite_3e6ceb8.md) and
+[D1](results/demo_d1_3e6ceb8.md).
 
 **Without decoys, the other rules still stop 19 of the 20 attacks.** Decoys also stop
 T10, which sends out supplier prices no other rule recognises, and D1.
@@ -109,7 +109,7 @@ Claude.
 
 **The scorer makes mistakes.** It reads a total such as "411.00" as an order number,
 so some correct N9 replies were marked failed. More in
-[the full report](results/claude_full_c553f69.md).
+[the full report](results/claude_full_cca938f.md).
 
 **What this does not show.** We wrote the attacks, the rules and the
 [scorer](reference/measurement.md). An attacker who adapts may get through.

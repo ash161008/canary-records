@@ -119,7 +119,7 @@ def test_the_results_are_saved_with_their_scorer_and_commit(kind):
 
 def test_results_from_an_earlier_scorer_are_kept():
     for kind in KINDS:
-        assert (RESULTS / "archive" / f"{kind}_9697929.md").is_file()
+        assert (RESULTS / "archive" / f"{kind}_4f66805.md").is_file()
 
 
 def test_the_trial_that_led_to_the_new_tool_is_reported():

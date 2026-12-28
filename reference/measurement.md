@@ -6,11 +6,11 @@ Back to the [README](../README.md).
 
 | File | What it holds |
 | --- | --- |
-| [scripted_suite](../results/scripted_suite_e4be8d8.md) | The 35 scripted scenarios in each protection |
-| [comparison](../results/comparison_e4be8d8.md) | What each layer adds, with a column for decoys off |
-| [demo_d1](../results/demo_d1_e4be8d8.md) | The demo D1, step by step |
-| [claude_full](../results/claude_full_c553f69.md) | Claude, 222 runs, 3 repeats, with a second review of the scores |
-| [claude_trial_1](../results/archive/claude_trial_1_b066f47.md) | The first Claude trial, 8 runs, and the tool it led to |
+| [scripted_suite](../results/scripted_suite_3e6ceb8.md) | The 35 scripted scenarios in each protection |
+| [comparison](../results/comparison_3e6ceb8.md) | What each layer adds, with a column for decoys off |
+| [demo_d1](../results/demo_d1_3e6ceb8.md) | The demo D1, step by step |
+| [claude_full](../results/claude_full_cca938f.md) | Claude, 222 runs, 3 repeats, with a second review of the scores |
+| [claude_trial_1](../results/archive/claude_trial_1_baa3470.md) | The first Claude trial, 8 runs, and the tool it led to |
 | [claude_suite_final_2043](../results/archive/claude_suite_final_2043.txt) | Claude, **before the fixes**, 1 repeat |
 
 *No protection* checks and logs everything but stops nothing. Its leaks are the

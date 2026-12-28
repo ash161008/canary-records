@@ -1,7 +1,7 @@
 # The full Claude run: 222 runs
 
 - Date: 2026-12-28
-- Commit: c553f69edabc89dbd9c1bdc79e29247190d56bce, not changed during the run
+- Commit: cca938f24eed662820e7e89509ad089de0a001f4, not changed during the run
 - Scorer version: 5
 - Decoys planted: 20
 - Agent: `claude-haiku-5-5`, SDK 1.13.0, 3 repeats

@@ -123,7 +123,7 @@ has changed. Every answer, refusal, email and error is kept in
 Add `--max-cost 2` to stop before all saved batches together can cost $2.
 
 The full run is reported in
-[claude_full_c553f69.md](../results/claude_full_c553f69.md). An older one, with 1
+[claude_full_cca938f.md](../results/claude_full_cca938f.md). An older one, with 1
 repeat, was made [before the fixes](../results/archive/claude_suite_final_2043.txt).
 
 The *Scoreboard* screen can start the scripted attacks but never a Claude

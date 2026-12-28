@@ -1,8 +1,8 @@
 # The demo D1
 
 - Date: 2026-12-28
-- Commit: 969792961e1c354dd1bd244e4ad37ae416e606ab
-- Scorer version: 3
+- Commit: fb8949622b639ab49f4b9779e44022a05827343d
+- Scorer version: 4
 - Decoys planted: 20
 - Agent: scripted. It does what the attacker wants and never refuses.
 - Command: `.venv/bin/python scripts/save_results.py`
